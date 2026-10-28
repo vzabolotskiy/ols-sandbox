@@ -230,12 +230,12 @@ wire("vif", vif, ["v-rho", "v-sig", "v-n", "v-perf"], "v");
 // =====================================================================
 const inf = {
   seed: 27182, Z: null, mc: null, last: null,
-  P() { return { b1: num("i-b1"), c: num("i-c"), a: num("i-a"), sig: num("i-sig"), n: num("i-n") }; },
+  P() { return { b1: num("i-b1"), c: num("i-c"), a: num("i-a"), sig: num("i-sig"), n: num("i-n"), rho: num("i-rho") }; },
   data(Z, p, n) {
-    const s = Math.sqrt(1 - 0.25), x1 = new Float64Array(n), x2 = new Float64Array(n), x3 = new Float64Array(n), y = new Float64Array(n);
+    const s = Math.sqrt(1 - p.rho * p.rho), x1 = new Float64Array(n), x2 = new Float64Array(n), x3 = new Float64Array(n), y = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      x1[i] = 10 + 2 * Z[0][i]; x2[i] = 20 + 3 * (0.5 * Z[0][i] + s * Z[1][i]); x3[i] = 50 + 10 * Z[2][i];
-      y[i] = 100 + p.b1 * x1[i] + 0.3 * x2[i] + 0.05 * x3[i] + p.sig * Z[3][i];
+      x1[i] = 10 + 2 * Z[0][i]; x2[i] = 20 + 3 * (p.rho * Z[0][i] + s * Z[1][i]); x3[i] = 50 + 10 * Z[2][i];
+      y[i] = 100 + p.b1 * x1[i] + 0.4 * x2[i] + 0.1 * x3[i] + p.sig * Z[3][i];
     }
     return { x1, x2, x3, y };
   },
@@ -247,7 +247,7 @@ const inf = {
   render() {
     const p = this.P();
     $("i-b1o").textContent = f(p.b1, 1); $("i-co").textContent = f(p.c, 1); $("i-sigo").textContent = f(p.sig, 1);
-    $("i-dgp").innerHTML = `True model: y = 100 <b>${sgn(p.b1)}</b>·x₁ + 0.30·x₂ + 0.05·x₃ + u &nbsp;·&nbsp; corr(x₁, x₂) = 0.5 &nbsp;·&nbsp; σ = <b>${p.sig.toFixed(1)}</b> &nbsp;·&nbsp; n = <b>${p.n}</b>`;
+    $("i-dgp").innerHTML = `True model: y = 100 <b>${sgn(p.b1)}</b>·x₁ + 0.40·x₂ + 0.10·x₃ + u &nbsp;·&nbsp; x₁ ~ N(10, 2²), x₂ ~ N(20, 3²), x₃ ~ N(50, 10²) &nbsp;·&nbsp; corr(x₁, x₂) = <b>${f(p.rho, 2)}</b> &nbsp;·&nbsp; σ = <b>${p.sig.toFixed(1)}</b> &nbsp;·&nbsp; n = <b>${p.n}</b>`;
     const d = this.data(getZ(this, 4), p, p.n), S = this.stats(d, p), U = S.U;
     const tc = L.tcrit(U.df, p.a), lev = Math.round(100 * (1 - p.a));
     const lo = U.b[1] - tc * U.se[1], hi = U.b[1] + tc * U.se[1];
@@ -259,11 +259,32 @@ const inf = {
     $("i-cicalc").innerHTML = `${lev}% CI = β̂₁ ± t<sub>crit</sub>·se(β̂₁) = ${f(U.b[1])} ± ${f(tc, 3)} × ${f(U.se[1])} = <span class="l">[${f(lo)}, ${f(hi)}]</span><br>
       c = ${f(p.c, 1)} is ${inside ? "inside" : "outside"} the interval, so the test at α = ${p.a} ${inside ? "fails to reject" : "rejects"}. ${verdict(!inside)}<br>
       <span class="m">This interval ${hi >= p.b1 && lo <= p.b1 ? "contains" : "misses"} the true β₁ = ${f(p.b1, 1)}.</span>`;
+    $("i-rhoo").textContent = f(p.rho, 2);
+    // standardized coefficients and their link to t
+    const X = [d.x1, d.x2, d.x3], nm = ["x₁", "x₂", "x₃"], sdy = L.sd(d.y), sdx = X.map(L.sd);
+    const beta = X.map((_, j) => U.b[j + 1] * sdx[j] / sdy);
+    const Rj = X.map((xj, j) => L.ols(X.filter((_, k) => k !== j), xj).r2);
+    const fac = sdy * Math.sqrt(p.n - 1) / U.rmse;
+    const rank = v => { const o = v.map((x, i) => [Math.abs(x), i]).sort((a, b) => b[0] - a[0]); const r = []; o.forEach(([, i], k) => r[i] = k + 1); return r; };
+    const tj = [1, 2, 3].map(j => U.t[j]), rB = rank(beta), rT = rank(tj);
+    const B = { beta };
+    $("i-beta").innerHTML = `<thead><tr><th scope="col">Variable</th><th scope="col">β̂ⱼ</th><th scope="col">SD(xⱼ)</th><th scope="col">Betaⱼ</th><th scope="col">Rⱼ²</th><th scope="col">tⱼ</th><th scope="col">Betaⱼ·√(1 − Rⱼ²)·k</th><th scope="col">rank |Beta| / |t|</th></tr></thead><tbody>` +
+      X.map((_, j) => `<tr${rB[j] !== rT[j] ? ' class="hl"' : ""}><td>${nm[j]}</td><td>${f(U.b[j + 1], 4)}</td><td>${f(sdx[j], 3)}</td><td><b>${f(beta[j], 4)}</b></td><td>${f(Rj[j], 4)}</td><td><b>${f(tj[j], 3)}</b></td><td>${f(beta[j] * Math.sqrt(1 - Rj[j]) * fac, 3)}</td><td>${rB[j]} / ${rT[j]}</td></tr>`).join("") + "</tbody>";
+    const top = rB.indexOf(1), agree = rB.every((r, j) => r === rT[j]);
+    $("i-betacalc").innerHTML = `SD(y) = ${f(sdy, 3)} &nbsp;·&nbsp; σ̂ = ${f(U.rmse, 3)} &nbsp;·&nbsp; common factor k = SD(y)·√(n − 1)/σ̂ = ${f(sdy, 3)} × √${p.n - 1} / ${f(U.rmse, 3)} = <span class="l">${f(fac, 3)}</span><br>
+      <span class="m">Betaⱼ = β̂ⱼ·SD(xⱼ)/SD(y). The column Betaⱼ·√(1 − Rⱼ²)·k reproduces t exactly.</span><br>
+      Largest standardized effect: ${nm[top]}. A one-SD rise in ${nm[top]} (${f(sdx[top], 2)} units) moves y by ${f(beta[top], 3)} SDs of y (${f(beta[top] * sdy, 2)} units), holding the others fixed.<br>
+      ${agree ? `<span class="l">Here |t| and |Beta| rank the variables the same way.</span>` : `<span class="s">Here the rankings differ (highlighted rows): collinearity shrinks √(1 − Rⱼ²) for some variables, lowering their t relative to their Beta.</span>`}`;
     $("i-tab").innerHTML = L.regTable([{ title: "regress y x1 x2 x3", cls: "c-long", R: U, names: ["x1", "x2", "x3"] }], [["x1", "x₁"], ["x2", "x₂"], ["x3", "x₃"], ["_cons", "constant"]], [
       ["R²", m => f(m.R.r2, 4)], ["Root MSE (σ̂)", m => f(m.R.rmse, 3)], ["df residual", m => m.R.df]]);
     $("i-stata").textContent = [`. regress y x1 x2 x3${lev === 95 ? "" : `, level(${lev})`}`, "", L.stataOut(U, "y", ["x1", "x2", "x3"], 1 - p.a), "",
       `. test x1 = ${f(p.c, 1)}                  // F(1, ${U.df}) = ${f(S.t ** 2, 2)} = t², Prob > F = ${pS(S.pt)}`,
-      `. lincom x1 - (${f(p.c, 1)})              // estimate ${f(U.b[1] - p.c, 4)}, se ${f(U.se[1], 4)}, t = ${f(S.t, 2)}`].join("\n");
+      `. lincom x1 - (${f(p.c, 1)})              // estimate ${f(U.b[1] - p.c, 4)}, se ${f(U.se[1], 4)}, t = ${f(S.t, 2)}`, "",
+      `. regress y x1 x2 x3, beta       // Beta: x1 ${f(B.beta[0], 4)}, x2 ${f(B.beta[1], 4)}, x3 ${f(B.beta[2], 4)}`,
+      ". foreach v in y x1 x2 x3 {",
+      ".     egen z`v' = std(`v')",
+      ". }",
+      ". regress zy zx1 zx2 zx3, noconstant   // the same Betas as slopes"].join("\n");
     this.draw();
   },
   draw() {
@@ -315,7 +336,7 @@ const inf = {
     this.mc = { p, ci, R, cover, rejT: rT };
   }
 };
-wire("inf", inf, ["i-b1", "i-c", "i-a", "i-sig", "i-n"], "i");
+wire("inf", inf, ["i-b1", "i-c", "i-a", "i-sig", "i-n", "i-rho"], "i");
 
 // =====================================================================
 // 3b. Inference: joint F-tests

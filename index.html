@@ -29,7 +29,7 @@
       <div class="chap"><span class="cht">Inference</span>
         <button type="button" id="toc-ci" data-k="ci">Sampling distribution &amp; CIs</button>
         <button type="button" id="toc-anova" data-k="anova">ANOVA, F-test &amp; prediction</button>
-        <button type="button" id="toc-inf" data-k="inf">t-tests &amp; confidence intervals</button>
+        <button type="button" id="toc-inf" data-k="inf">t-tests, CIs &amp; beta coefficients</button>
         <button type="button" id="toc-jf" data-k="jf">Joint F-tests</button></div>
       <div class="chap"><span class="cht">Functional form</span>
         <button type="button" id="toc-logs" data-k="logs">Logarithms</button>
@@ -469,6 +469,7 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
         <div class="ctl row"><label for="i-a">Significance level α</label><select id="i-a"><option value="0.1">0.10 (90% CI)</option><option value="0.05" selected>0.05 (95% CI)</option><option value="0.01">0.01 (99% CI)</option></select></div>
         <div class="rail-label">Data</div>
         <div class="ctl"><label for="i-sig">σ (SD of the error u) <output id="i-sigo"></output></label><input type="range" id="i-sig" min="1" max="30" step="0.5" value="10"></div>
+        <div class="ctl"><label for="i-rho">corr(x₁, x₂) <output id="i-rhoo"></output></label><input type="range" id="i-rho" min="0" max="0.95" step="0.05" value="0.5"></div>
         <div class="ctl"><label for="i-n">Sample size n <output id="i-no">100</output></label><input type="range" id="i-n" min="0" max="4" step="1" value="2" data-vals="20,50,100,500,1000"></div>
         <div class="btns"><button type="button" class="act" id="i-new">Draw new sample</button></div>
         <div class="rail-label">Try this</div>
@@ -478,6 +479,9 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
           <li>Switch α from 0.05 to 0.01. The critical value moves out and the CI widens; fewer rejections.</li>
           <li>c is inside the CI exactly when the t-test fails to reject. Check it.</li>
           <li>Raise n or lower σ. The CI shrinks and the test gains power.</li>
+          <li>Look at the beta coefficients. x₃'s raw coefficient looks tiny, but x₃ varies a lot (SD 10), so its standardized effect is not small. Raw coefficients depend on units; Betas do not.</li>
+          <li>Raise corr(x₁, x₂) to 0.95 and press “Draw new sample” a few times. Collinearity shrinks √(1 − Rⱼ²) for x₁ and x₂, so their t's fall relative to their Betas, while uncorrelated x₃ is unaffected. In many samples x₃ moves up the |t| ranking past a variable with a larger Beta. At corr 0 this does not happen.</li>
+          <li>Raise n. Every t grows with √n; the Betas stay put. t measures how precisely an effect is known, Beta how big it is.</li>
         </ol>
       </aside>
       <main>
@@ -509,6 +513,20 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
           <h2 id="i-h4">Regression output</h2>
           <div class="tablewrap"><table id="i-tab"></table></div>
           <p>The t and p columns test H₀: β = 0.</p>
+        </section>
+        <section class="panel" aria-labelledby="i-h6">
+          <h2 id="i-h6">Standardized (beta) coefficients and t-statistics</h2>
+          <div class="tablewrap"><table id="i-beta"></table></div>
+          <div class="calc" id="i-betacalc"></div>
+          <div class="explain">
+            <p><b>What a beta coefficient is.</b> Raw slopes depend on units: x₃ is measured on a scale ten times wider than x₁, so its coefficient is small even if it matters. Standardizing removes the units:</p>
+            <div class="calc">Betaⱼ = β̂ⱼ · SD(xⱼ) / SD(y)</div>
+            <p>Betaⱼ is the change in y, in standard deviations of y, when xⱼ rises by one of its own standard deviations, holding the other regressors fixed. It is the slope you get by regressing the z-scores of y on the z-scores of the x's (no constant needed, since all z-scores have mean 0).</p>
+            <p><b>How Beta and t are related.</b> Start from t = β̂ⱼ / se(β̂ⱼ) and the standard-error formula se(β̂ⱼ) = σ̂ / √[SSTⱼ(1 − Rⱼ²)], with SSTⱼ = (n − 1)·SD(xⱼ)². Substituting gives</p>
+            <div class="calc">tⱼ = Betaⱼ · √(1 − Rⱼ²) · [ SD(y) · √(n − 1) / σ̂ ]</div>
+            <p>The factor in brackets is the same for every regressor in the regression. So t differs from Beta only through √(1 − Rⱼ²), the share of xⱼ's variation not explained by the other regressors. Three consequences:</p>
+            <p><b>1.</b> If the regressors were uncorrelated (all Rⱼ² = 0), ranking variables by |t| or by |Beta| would give the same order. <b>2.</b> For a given Beta, collinearity lowers t, so the two rankings can disagree: a variable can have a large standardized effect and still a modest t. <b>3.</b> t grows with √n, Beta does not. A large t says the effect is precisely estimated, not that it is large. Statistical significance and importance are different questions.</p>
+          </div>
         </section>
         <section class="panel" aria-labelledby="i-h5">
           <h2 id="i-h5">Repeated samples: 100 confidence intervals</h2>
@@ -788,6 +806,6 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
 </div>
 
 <script src="js/lib.js?v=32f0011c"></script>
-<script src="js/app.js?v=477b241b"></script>
+<script src="js/app.js?v=5f072aa8"></script>
 </body>
 </html>
