@@ -642,6 +642,116 @@ const het = {
 wire("het", het, ["h-shape-fan", "h-shape-mid", "h-g", "h-sig", "h-n"], "h");
 
 // =====================================================================
+// Dummy variables, interactions & the Chow test
+// =====================================================================
+const dum = {
+  seed: 27182, Z: null, mc: null, last: null,
+  A0: 20, B0: 2,                                   // group 0: y = 20 + 2·x
+  P() { return { d0: num("d-d0"), d1: num("d-d1"), share: num("d-share"), sig: num("d-sig"), r: num("d-r"), n: num("d-n") }; },
+  data(Z, p, n) {
+    const n1 = Math.min(n - 4, Math.max(4, Math.round(p.share * n))), x = new Float64Array(n), D = new Float64Array(n), Dx = new Float64Array(n), y = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      D[i] = i < n1 ? 1 : 0; x[i] = 10 + 2 * Z[0][i]; Dx[i] = D[i] * x[i];
+      y[i] = this.A0 + this.B0 * x[i] + D[i] * (p.d0 + p.d1 * x[i]) + p.sig * (D[i] ? p.r : 1) * Z[1][i];
+    }
+    return { x, D, Dx, y, n1 };
+  },
+  stats(d) {
+    const n = d.y.length, P = L.ols([d.x], d.y), B = L.ols([d.x, d.D], d.y), C = L.ols([d.x, d.D, d.Dx], d.y, { robust: true });
+    const F = ((P.ssr - C.ssr) / 2) / (C.ssr / C.df), V = C.VR, b2 = C.b[2], b3 = C.b[3];
+    const det = V[2][2] * V[3][3] - V[2][3] * V[3][2];
+    const W = (b2 * b2 * V[3][3] - 2 * b2 * b3 * V[2][3] + b3 * b3 * V[2][2]) / det;   // Wald statistic for D = Dx = 0, robust
+    return { n, P, B, C, F, pF: L.pF(F, 2, C.df), Fr: W / 2, pFr: L.pF(W / 2, 2, C.df) };
+  },
+  render() {
+    const p = this.P(), a1 = this.A0 + p.d0, b1 = this.B0 + p.d1;
+    $("d-d0o").textContent = f(p.d0, 1); $("d-d1o").textContent = f(p.d1, 1); $("d-shareo").textContent = pct(p.share); $("d-sigo").textContent = f(p.sig, 1); $("d-ro").textContent = f(p.r, 2);
+    const same = p.d0 === 0 && p.d1 === 0;
+    $("d-dgp").innerHTML = `True model: y = ${this.A0} + ${this.B0.toFixed(1)}·x + D·(<b>${f(p.d0, 1)}</b> ${sgn(p.d1)}·x) + u &nbsp;·&nbsp; group 0: y = ${this.A0} + ${this.B0.toFixed(1)}·x &nbsp;·&nbsp; group 1: y = ${f(a1, 1)} ${sgn(b1)}·x &nbsp;·&nbsp; x ~ N(10, 2²) in both groups &nbsp;·&nbsp; ${same ? "<b>no difference between groups</b>" : "<b>groups differ</b>"} &nbsp;·&nbsp; σ = <b>${p.sig.toFixed(1)}</b>${p.r !== 1 ? ` (group 1: <b>${f(p.sig * p.r, 1)}</b>)` : ""} &nbsp;·&nbsp; n = <b>${p.n}</b>`;
+    const d = this.data(getZ(this, 2), p, p.n), S = this.stats(d), { P, B, C } = S;
+    const i0 = [], i1 = []; for (let i = 0; i < p.n; i++) (d.D[i] ? i1 : i0).push(i);
+    const sub = (ix, a) => Float64Array.from(ix, i => a[i]);
+    const G0 = L.ols([sub(i0, d.x)], sub(i0, d.y)), G1 = L.ols([sub(i1, d.x)], sub(i1, d.y));
+    const tc = L.tcrit(C.df, 0.05), Fc = L.Fcrit(2, C.df, 0.05), xb = L.mean(d.x);
+    const gap = C.b[2] + C.b[3] * xb, gapSE = Math.sqrt(C.V[2][2] + xb * xb * C.V[3][3] + 2 * xb * C.V[2][3]), gapT = gap / gapSE, gapP = L.pT(gapT, C.df);
+    this.last = { p, d, S, G0, G1, Fc, tc, xb };
+    $("d-tab").innerHTML = L.regTable([
+      { title: "Pooled: y on x", cls: "c-short", R: P, names: ["x"], missing: "·" },
+      { title: "Parallel lines: + D", cls: "", R: B, names: ["x", "D"] },
+      { title: "Interacted: + D, D·x", cls: "c-long", R: C, names: ["x", "D", "Dx"] }],
+      [["x", "x"], ["D", "D (intercept shift)"], ["Dx", "D·x (slope shift)"], ["_cons", "constant"]],
+      [["SSR", m => `<b>${f(m.R.ssr, 1)}</b>`], ["R²", m => f(m.R.r2, 4)], ["Adj. R²", m => f(m.R.adj, 4)], ["Root MSE (σ̂)", m => f(m.R.rmse, 3)]]);
+    const ok = (u, v) => Math.abs(u - v) < 1e-6 * Math.max(1, Math.abs(u), Math.abs(v)) ? " ✓" : "";
+    const row = (lab, sepv, intv, tru) => `<tr><td>${lab}</td><td>${f(sepv, 4)}</td><td>${f(intv, 4)}${ok(sepv, intv)}</td><td class="m">${tru}</td></tr>`;
+    $("d-sep").innerHTML = `<thead><tr><th scope="col">Quantity</th><th scope="col" class="c-short">From the two separate regressions</th><th scope="col" class="c-long">From the interacted model</th><th scope="col">True value</th></tr></thead><tbody>` +
+      row("constant (group 0)", G0.b[0], C.b[0], f(this.A0, 1)) + row("x slope (group 0)", G0.b[1], C.b[1], f(this.B0, 1)) +
+      row("difference in constant: const₁ − const₀  =  coef on D", G1.b[0] - G0.b[0], C.b[2], f(p.d0, 1)) +
+      row("difference in slope: slope₁ − slope₀  =  coef on D·x", G1.b[1] - G0.b[1], C.b[3], f(p.d1, 1)) +
+      row("SSR₀ + SSR₁  =  SSR of the interacted model", G0.ssr + G1.ssr, C.ssr, "") + "</tbody>";
+    const U = C.ssr, rej = S.F > Fc, rejR = S.Fr > Fc, tD = C.t[2], tDx = C.t[3], sD = Math.abs(tD) > tc, sDx = Math.abs(tDx) > tc;
+    const note = rej && !sD && !sDx ? `<br><span class="l">Neither t-test finds a difference on its own, but jointly the two terms clearly matter.</span>` :
+      rej && sDx && !sD ? `<br><span class="m">The slopes differ. The coefficient on D is a gap at x = 0, outside the data, so it need not be significant; the gap at the mean of x is the better summary of the level difference.</span>` : "";
+    $("d-calc").innerHTML = `n₀ = ${i0.length}, n₁ = ${i1.length} &nbsp;·&nbsp; k = 2 coefficients per line<br>
+      SSR pooled (restricted) = <span class="s">${f(P.ssr, 1)}</span> &nbsp;·&nbsp; SSR₀ + SSR₁ (unrestricted) = ${f(G0.ssr, 1)} + ${f(G1.ssr, 1)} = <span class="l">${f(U, 1)}</span><br>
+      F = [(SSR<sub>pooled</sub> − (SSR₀ + SSR₁)) / k] / [(SSR₀ + SSR₁) / (n − 2k)] = [(${f(P.ssr, 1)} − ${f(U, 1)}) / 2] / [${f(U, 1)} / ${C.df}] = ${f((P.ssr - U) / 2, 1)} / ${f(U / C.df, 2)} = <span class="l">${f(S.F, 3)}</span><br>
+      critical F(2, ${C.df}) at 5%: <span class="r">${f(Fc, 3)}</span> &nbsp;·&nbsp; p = ${fp(S.pF)} &nbsp; ${verdict(rej)}<br>
+      <span class="m">Robust version (heteroskedasticity-robust Wald, <code>vce(robust)</code> then <code>test D Dx</code>): F = ${f(S.Fr, 3)}, p = ${fp(S.pFr)} ${verdict(rejR)}</span><br><br>
+      Pieces (critical |t| = ${f(tc, 2)}):<br>
+      D, intercept gap at x = 0: ${f(C.b[2], 3)}, t = ${f(tD, 2)}, p = ${fp(C.p[2])} ${verdict(sD)}<br>
+      D·x, slope gap: ${f(C.b[3], 3)}, t = ${f(tDx, 2)}, p = ${fp(C.p[3])} ${verdict(sDx)}<br>
+      gap between the lines at the mean of x (x̄ = ${f(xb, 2)}): ${f(gap, 3)}, t = ${f(gapT, 2)}, p = ${fp(gapP)} ${verdict(Math.abs(gapT) > tc)}${note}`;
+    const sb = (k, v) => `${k}`;
+    $("d-stata").textContent = [". gen Dx = D*x", ". regress y x if D==0", "", L.stataOut(G0, "y", ["x"]), "", ". regress y x if D==1", "", L.stataOut(G1, "y", ["x"]), "",
+      ". regress y x                    // pooled: SSR = " + f(P.ssr, 1), ". regress y x D Dx                // interacted", "", L.stataOut(C, "y", ["x", "D", "Dx"]), "",
+      `. test D Dx                       // Chow test: F(2, ${C.df}) = ${f(S.F, 2)}, Prob > F = ${pS(S.pF)}`, "",
+      ". * the same test by hand from the three SSRs", ". quietly regress y x", ". scalar ssr_p = e(rss)", ". quietly regress y x if D==0", ". scalar ssr_0 = e(rss)", ". quietly regress y x if D==1", ". scalar ssr_1 = e(rss)",
+      `. display ((ssr_p - ssr_0 - ssr_1)/2) / ((ssr_0 + ssr_1)/(_N - 4))     // ${f(S.F, 3)}`, "",
+      ". * factor-variable notation: one line, same model", ". regress y c.x##i.D", "",
+      ". * if the group variances may differ", ". regress y x D Dx, vce(robust)", `. test D Dx                       // robust: F(2, ${C.df}) = ${f(S.Fr, 2)}, Prob > F = ${pS(S.pFr)}`].join("\n");
+    this.draw();
+  },
+  draw() {
+    if (!this.last || !visible($("d-cvS"))) return;
+    const { p, d, S, G0, G1, Fc } = this.last, c0 = css("--long"), c1 = css("--short");
+    let P = L.chart($("d-cvS"), L.range([d.x], 0.04), L.range([d.y], 0.08), { xlab: "x", ylab: "y" });
+    L.dots(P, d.x, d.y, i => d.D[i] ? c1 : c0, { alpha: 0.6 });
+    L.curve(P, v => S.P.b[0] + S.P.b[1] * v, css("--ink"), { dash: [6, 4], width: 2, N: 2 });
+    L.curve(P, v => G0.b[0] + G0.b[1] * v, c0, { width: 2.5, N: 2 });
+    L.curve(P, v => G1.b[0] + G1.b[1] * v, c1, { width: 2.5, N: 2 });
+    const df = S.C.df, fmax = Math.max(6, Fc * 1.8, Math.min(S.F * 1.15, 40)), fpdf = x => L.Fpdf(Math.max(x, 1e-6), 2, df);
+    P = L.chart($("d-cvF"), [0, fmax], [0, 1.1], { xlab: `F under H₀ (2, ${df})`, ylab: "density" });
+    L.area(P, fpdf, Fc, fmax, L.alpha(css("--reject"), 0.35)); L.curve(P, fpdf, css("--ink"), { width: 2 });
+    L.vline(P, Fc, css("--reject"), { width: 1.2, dash: [3, 3], label: "critical " + f(Fc, 2), row: 1 });
+    if (S.F <= fmax) L.vline(P, S.F, c0, { width: 2.5, label: "F = " + f(S.F, 2) });
+    else L.label(P, `F = ${f(S.F, 1)} (off the chart →)`, P.w - P.m.r, P.m.t + 2, c0, "right");
+    const cv = $("d-cvMC");
+    if (!this.mc) { L.message(cv, "Press “Run 1,000 samples” to see how often the Chow test rejects."); $("d-bars").innerHTML = ""; $("d-mcstats").innerHTML = ""; return; }
+    const mc = this.mc, mdf = mc.df, q = mc.F.slice().sort((a, b) => a - b), top = Math.max(mc.Fc * 2.2, q[Math.floor(0.99 * q.length)] * 1.05), bins = 40;
+    const bw = top / bins, fd = x => L.Fpdf(Math.max(x, 1e-6), 2, mdf), dens = L.histMax(mc.F, 0, top, bins) / (mc.F.length * bw);
+    P = L.chart(cv, [0, top], [0, Math.max(dens, 1) * 1.12], { xlab: "Chow F", ylab: "density" });
+    L.hist(P, mc.F, bins, css("--muted"), { scale: 1 / (mc.F.length * bw), alpha: 0.45 });
+    L.curve(P, fd, css("--ink"), { width: 2.5 });
+    L.vline(P, mc.Fc, css("--reject"), { width: 1.5, dash: [4, 3], label: "5% critical " + f(mc.Fc, 2) });
+    const nullTrue = mc.p.d0 === 0 && mc.p.d1 === 0, bar = (k, v, col) => `<div class="bar"><span>${k}</span><span class="track"><span class="fill" style="width:${(100 * v).toFixed(1)}%;background:${col}"></span>${nullTrue ? `<span class="mark" style="left:5%"></span>` : ""}</span><span class="num">${pct(v)}</span></div>`;
+    $("d-bars").innerHTML = bar("Chow F rejects", mc.rF, "var(--long)") + bar("Robust Chow rejects", mc.rFr, "var(--muted)") + bar("t on D rejects", mc.rD, "var(--short)") + bar("t on D·x rejects", mc.rDx, "var(--short)");
+    $("d-mcstats").innerHTML = (nullTrue ? stat("the groups truly share one line", "rejections are false positives: size (should be 5%)") : stat("the groups truly differ", "rejection rate is the power of each test")) +
+      stat("Chow F rejects", pct(mc.rF)) + stat("robust Chow rejects", pct(mc.rFr)) + stat("mean of the F statistics", f(L.mean(mc.F), 2) + (nullTrue ? ` (F(2, ${mdf}) has mean ${f(mdf / (mdf - 2), 2)})` : ""));
+  },
+  runMC() {
+    const p = this.P(), N = 1000, F = []; let rF = 0, rFr = 0, rD = 0, rDx = 0, Fc = null, tc = null, df = 0;
+    this.runs = (this.runs || 0) + 1;
+    for (let r = 0; r < N; r++) {
+      const S = this.stats(this.data(L.normals(this.seed + 9000 + 1000 * this.runs + r, p.n, 2), p, p.n)), C = S.C;
+      if (Fc === null) { df = C.df; Fc = L.Fcrit(2, df, 0.05); tc = L.tcrit(df, 0.05); }
+      F.push(S.F); rF += S.F > Fc; rFr += S.Fr > Fc; rD += Math.abs(C.t[2]) > tc; rDx += Math.abs(C.t[3]) > tc;
+    }
+    this.mc = { p, F, df, Fc, rF: rF / N, rFr: rFr / N, rD: rD / N, rDx: rDx / N };
+  }
+};
+wire("dum", dum, ["d-d0", "d-d1", "d-share", "d-sig", "d-r", "d-n"], "d");
+
+
+// =====================================================================
 // Least squares & R²
 // =====================================================================
 const ls = {
@@ -984,7 +1094,7 @@ wire("anova", anova, ["a-b1", "a-sig", "a-n", "a-a", "a-xs"], "a");
 // Topic TOC, resizing, theme
 // =====================================================================
 // only tabs whose TOC entry, pane and module all exist, so a stale index.html cannot freeze the page
-const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "het"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
+const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "dum", "het"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
 const btns = keys.map(k => $("toc-" + k));
 keys.forEach((k, i) => {                       // pane heading from the TOC entry
   const b = btns[i], chap = b.closest(".chap"), h = document.createElement("h2");

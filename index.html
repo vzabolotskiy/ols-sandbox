@@ -34,6 +34,8 @@
       <div class="chap"><span class="cht">Functional form</span>
         <button type="button" id="toc-logs" data-k="logs">Logarithms</button>
         <button type="button" id="toc-form" data-k="form">Quadratics, adjusted R² &amp; prediction</button></div>
+      <div class="chap"><span class="cht">Dummy variables</span>
+        <button type="button" id="toc-dum" data-k="dum">Dummies &amp; the Chow test</button></div>
       <div class="chap"><span class="cht">Assumptions</span>
         <button type="button" id="toc-het" data-k="het">Heteroskedasticity &amp; robust SEs</button></div>
     </nav>
@@ -720,6 +722,90 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
   </section>
 
   <!-- ============================== HETEROSKEDASTICITY ============================== -->
+  <section id="pane-dum" aria-labelledby="toc-dum" class="pane" hidden>
+    <div class="dgp" id="d-dgp"></div>
+    <div class="app">
+      <aside class="rail" aria-label="Controls">
+        <div class="rail-label">How group 1 (D = 1) differs from group 0</div>
+        <div class="ctl"><label for="d-d0">Intercept shift δ₀ <output id="d-d0o"></output></label><input type="range" id="d-d0" min="-10" max="10" step="0.5" value="8"></div>
+        <div class="ctl"><label for="d-d1">Slope shift δ₁ <output id="d-d1o"></output></label><input type="range" id="d-d1" min="-3" max="3" step="0.1" value="-1.5"></div>
+        <span class="hint">δ₀ = δ₁ = 0 means one common line: the two groups follow the same model.</span>
+        <div class="rail-label">Data</div>
+        <div class="ctl"><label for="d-share">Share of sample in group 1 <output id="d-shareo"></output></label><input type="range" id="d-share" min="0.1" max="0.5" step="0.05" value="0.4"></div>
+        <div class="ctl"><label for="d-sig">σ (SD of u in group 0) <output id="d-sigo"></output></label><input type="range" id="d-sig" min="1" max="20" step="0.5" value="4"></div>
+        <div class="ctl"><label for="d-r">Group 1 error SD ÷ group 0 <output id="d-ro"></output></label><input type="range" id="d-r" min="0.25" max="4" step="0.25" value="1"></div>
+        <span class="hint">1 means equal error variances, which the classic Chow test assumes.</span>
+        <div class="ctl"><label for="d-n">Sample size n <output id="d-no">100</output></label><input type="range" id="d-n" min="0" max="4" step="1" value="2" data-vals="20,50,100,500,1000"></div>
+        <div class="btns"><button type="button" class="act" id="d-new">Draw new sample</button></div>
+        <div class="rail-label">Try this</div>
+        <ol class="try">
+          <li>Set δ₀ = δ₁ = 0. The groups share one line, the Chow test should not reject, and the two group fits wobble around the pooled line. Run the repeated samples: it rejects about 5% of the time.</li>
+          <li>Keep only an intercept shift (δ₁ = 0). The t-test on D·x finds no slope difference, the t-test on D finds the gap, and the Chow F rejects.</li>
+          <li>Keep only a slope shift (δ₀ = 0). The lines now meet at x = 0, so the coefficient on D (the gap at x = 0) is near zero even though the groups clearly differ. Look at the gap at the mean of x in the tests block: that is where the difference is visible.</li>
+          <li>Raise σ or cut n to 20 with a modest shift: the Chow test loses power and stops rejecting a real difference. Raise n to 1,000 and it detects small ones.</li>
+          <li>Set δ₀ = δ₁ = 0 and raise the SD ratio to 3. The classic Chow F now rejects a true null far too often; the robust version stays near 5%. Same lesson as the heteroskedasticity tab.</li>
+        </ol>
+      </aside>
+      <main>
+        <div class="plots">
+          <section class="panel" aria-labelledby="d-h1">
+            <h2 id="d-h1">One line or two?</h2>
+            <div class="cv"><canvas id="d-cvS" role="img" aria-label="Scatter of y against x for two groups with separate fitted lines and a pooled line"></canvas></div>
+            <div class="legend">
+              <span><i class="blk" style="background:var(--long)"></i>group 0 (D = 0) and its own fit</span>
+              <span><i class="blk" style="background:var(--short)"></i>group 1 (D = 1) and its own fit</span>
+              <span><i class="sw dash"></i>pooled fit (one line for everyone)</span>
+            </div>
+            <p>The Chow test asks whether the two solid lines are really different, or whether one dashed line would do.</p>
+          </section>
+          <section class="panel" aria-labelledby="d-h2">
+            <h2 id="d-h2">The Chow F statistic against its null distribution</h2>
+            <div class="cv"><canvas id="d-cvF" role="img" aria-label="F density under the null with the critical value and the observed Chow F"></canvas></div>
+            <p>Shaded area: the 5% of samples in which F would be this large by chance if the groups really shared one line.</p>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="d-h3">
+          <h2 id="d-h3">Three regressions: pooled, parallel lines, and fully interacted</h2>
+          <div class="tablewrap"><table id="d-tab"></table></div>
+          <p><b>D</b> is the dummy (1 for group 1, 0 for group 0) and <b>D·x</b> is the interaction. Adding <b>D</b> lets the groups have different intercepts but forces the same slope (parallel lines). Adding <b>D·x</b> as well lets the slope differ too.</p>
+        </section>
+        <section class="panel" aria-labelledby="d-h4">
+          <h2 id="d-h4">The interacted model is the two separate regressions</h2>
+          <div class="tablewrap"><table id="d-sep"></table></div>
+          <p>Running <code>reg y x if D==0</code> and <code>reg y x if D==1</code> gives the same fit as one regression with D and D·x. The constant and the x slope of the interacted model are group 0's; the coefficients on D and D·x are the <em>differences</em> in constant and slope. The residual sum of squares of the interacted model equals SSR₀ + SSR₁.</p>
+        </section>
+        <section class="panel" aria-labelledby="d-h5">
+          <h2 id="d-h5">The Chow test</h2>
+          <div class="calc" id="d-calc"></div>
+          <div class="explain">
+            <p><b>What it tests.</b> H₀: the intercept and the slope are the same in both groups (δ₀ = δ₁ = 0). The restricted model is the pooled regression (one line). The unrestricted model lets each group have its own line, so its SSR is SSR₀ + SSR₁. Because the unrestricted model is just the pooled one plus the two terms D and D·x, the Chow test <em>is</em> the joint F-test on D and D·x from the Joint F-tests page, with q = 2 restrictions.</p>
+            <p><b>Why not just look at the t-statistics?</b> Each t-test checks one difference on its own. The Chow F checks both at once and answers the question that usually matters: should these groups be modelled separately at all? When it rejects, the individual t-tests tell you where the difference is: in the level, in the slope, or both.</p>
+            <p><b>Where the dummy's coefficient is measured.</b> In the interacted model the coefficient on D is the gap between the lines <em>at x = 0</em>. If x = 0 is far outside the data, that gap can be small or imprecise even when the groups clearly differ where the data are. The block above also reports the gap at the mean of x. Centring x before interacting makes the coefficient on D mean the gap at the mean.</p>
+            <p><b>The catch: equal variances.</b> The classic Chow F assumes Var(u) is the same in both groups. If it is not, the test is no longer reliable under H₀. Fit the interacted model with <code>vce(robust)</code> and use <code>test D Dx</code> instead; the robust version is shown alongside. Also, use one dummy per extra category: with a dummy for each of two groups plus a constant, the columns are perfectly collinear (the dummy variable trap).</p>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="d-h6">
+          <h2 id="d-h6">Repeated samples: 1,000 draws from the same model</h2>
+          <div class="btns"><button type="button" class="act ghost" id="d-mc">Run 1,000 samples</button></div>
+          <div class="cv wide"><canvas id="d-cvMC" role="img" aria-label="Histogram of the Chow F statistic across samples with the F density under the null"></canvas></div>
+          <div class="legend">
+            <span><i class="blk" style="background:var(--muted);opacity:.5"></i>Chow F across samples</span>
+            <span><i class="sw" style="background:var(--ink)"></i>F(2, n − 4) density if H₀ were true</span>
+            <span><i class="sw dash"></i>5% critical value</span>
+          </div>
+          <p>With δ₀ = δ₁ = 0 the histogram should follow the curve and about 5% of it should lie beyond the dashed line. With a real difference, the histogram shifts right and the share beyond the line is the test's power.</p>
+          <div class="bars" id="d-bars"></div>
+          <div class="stats" id="d-mcstats"></div>
+        </section>
+        <section class="panel" aria-labelledby="d-hst">
+          <h2 id="d-hst">The same analysis in Stata</h2>
+          <p>Commands as you would type them, with output and key numbers for this sample.</p>
+          <pre class="stata out" id="d-stata"></pre>
+        </section>
+      </main>
+    </div>
+  </section>
+
   <section id="pane-het" aria-labelledby="toc-het" class="pane" hidden>
     <div class="dgp" id="h-dgp"></div>
     <div class="app">
@@ -806,6 +892,6 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
 </div>
 
 <script src="js/lib.js?v=32f0011c"></script>
-<script src="js/app.js?v=5f072aa8"></script>
+<script src="js/app.js?v=958c2fc4"></script>
 </body>
 </html>

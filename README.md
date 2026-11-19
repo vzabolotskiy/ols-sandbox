@@ -27,6 +27,7 @@ Everything runs in your browser. Nothing to install, no data uploaded, works on 
 | Inference | Joint F-tests | Restricted vs unrestricted models, the F-statistic, and why variables can be insignificant one at a time but significant together |
 | Functional form | Logarithms | Level-level, log-level, level-log, log-log: how to read β̂₁ in each, and why R² is not comparable across them |
 | Functional form | Quadratics, adjusted R² & prediction | Marginal effects and turning points, R² vs adjusted R², CIs for the mean vs a new observation |
+| Dummy variables | Dummies & the Chow test | Intercept and slope shifts, interactions, separate regressions vs one interacted model, the Chow test as a joint F-test, and what happens when group variances differ |
 | Assumptions | Heteroskedasticity & robust SEs | OLS stays unbiased but usual standard errors mislead; robust SEs; Breusch–Pagan and White tests |
 
 ## A few things to keep in mind
