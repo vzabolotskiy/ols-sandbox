@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="css/style.css?v=0c8c9ca9">
+<link rel="stylesheet" href="css/style.css?v=cc5b2b4e">
 </head>
 <body>
 <div class="wrap">
@@ -1123,7 +1123,7 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
         <section class="panel" aria-labelledby="p-h4">
           <h2 id="p-h4">Pooled OLS, first differences and fixed effects</h2>
           <div class="tablewrap"><table id="p-tab"></table></div>
-          <p>All three include year dummies when the box is ticked; their coefficients are not shown. The fixed-effects constant is the one Stata's <code>xtreg, fe</code> reports: the average of the unit intercepts.</p>
+          <p>All three include year dummies when the box is ticked; their coefficients are not shown. Each method reports a constant (Stata prints all three as <code>_cons</code>), but they measure different things, so they get separate rows. In pooled OLS it is the ordinary intercept. Differencing removes the intercept and aᵢ, so the first-difference constant measures how much y shifted between periods for reasons other than x. Demeaning removes every unit's intercept, and <code>xtreg, fe</code> adds the grand mean back so that its constant is the average of the unit intercepts: a normalisation that is rarely interpreted.</p>
         </section>
         <section class="panel" aria-labelledby="p-h5">
           <h2 id="p-h5">Where the bias comes from, and how each method removes it</h2>
@@ -1164,7 +1164,7 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
   <footer>All data are simulated: x₁ ~ N(10, 2²) and x₂ ~ N(20, 3²) unless a tab says otherwise, u ~ normal with mean 0. Coefficients, standard errors, tests and p-values are computed by OLS in your browser and match Stata's <code>regress</code> output.</footer>
 </div>
 
-<script src="js/lib.js?v=d5ca8f7f"></script>
-<script src="js/app.js?v=ad9c0b0e"></script>
+<script src="js/lib.js?v=28251fd8"></script>
+<script src="js/app.js?v=cce0e49c"></script>
 </body>
 </html>

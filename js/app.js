@@ -1127,9 +1127,11 @@ const pan = {
     this.last = { p, d, Fs, F };
     const na = { R: null, names: ["x"], note: "not possible" };
     const mods = [{ title: "Pooled OLS", cls: "c-short", R: F.pool, names: ["x"], r2: f(F.pool.r2, 4), rem: "no" },
-      p.rcs ? { ...na, title: "First differences" } : { title: "First differences", cls: "", R: F.fd, names: ["x"], r2: f(F.fd.r2, 4), rem: "yes, by differencing" },
-      p.rcs ? { ...na, title: "Fixed effects", cls: "c-long" } : { title: "Fixed effects (within)", cls: "c-long", R: F.fe, names: ["x"], r2: f(F.fe.r2, 4) + " (within)", rem: "yes, by demeaning" }];
-    $("p-tab").innerHTML = L.regTable(mods, [["x", "x (Δx in first differences)"], ["_cons", "constant"]],
+      p.rcs ? { ...na, title: "First differences" } : { title: "First differences", cls: "", R: F.fd, names: ["x"], consKey: "c_fd", r2: f(F.fd.r2, 4), rem: "yes, by differencing" },
+      p.rcs ? { ...na, title: "Fixed effects", cls: "c-long" } : { title: "Fixed effects (within)", cls: "c-long", R: F.fe, names: ["x"], consKey: "c_fe", r2: f(F.fe.r2, 4) + " (within)", rem: "yes, by demeaning" }];
+    $("p-tab").className = "tight";
+    $("p-tab").innerHTML = L.regTable(mods, [["x", "x (Δx for FD)"], ["_cons", "constant: intercept"],
+      ["c_fd", p.yd ? "constant: shift in y, period 1 → 2" : "constant: average shift in y per period"], ["c_fe", "constant: average unit intercept"]],
       [["R²", m => m.r2], ["Observations", m => m.R.n], ["Residual df", m => m.R.df], ["Year dummies", () => p.yd ? `yes (${p.T - 1})` : "no"], ["Removes a<sub>i</sub>?", m => m.rem]]);
     const bias = F.pool.b[1] - p.b, pred = 2.5 * p.c;
     let c = `<b>Pooled OLS</b>: β̂ = <span class="s">${f(F.pool.b[1], 4)}</span> vs true β = ${f(p.b, 2)} → off by <span class="s">${f(bias, 3)}</span><br>

@@ -251,11 +251,12 @@ const Lib = (() => {
   function regTable(models, rows, stats) {
     let h = `<thead><tr><th scope="col"></th>${models.map(m => `<th scope="col" class="${m.cls || ""}">${m.title}</th>`).join("")}</tr></thead><tbody>`;
     for (const [key, lab] of rows) {
-      if (!models.some(m => key === "_cons" || m.names.includes(key))) continue;
+      if (!models.some(m => key === (m.consKey || "_cons") || m.names.includes(key))) continue;   // consKey: show this model's constant on its own row
       h += `<tr><td>${lab}</td>` + models.map(m => {
         if (!m.R) return `<td class="na">${m.note || "·"}</td>`;
-        if (key === "_cons" && m.nocons) return `<td class="na">${m.missing || "·"}</td>`;
-        const j = key === "_cons" ? 0 : m.names.indexOf(key) + 1; if (key !== "_cons" && j === 0) return `<td class="na">${m.missing || "·"}</td>`;
+        const ck = m.consKey || "_cons";
+        if (key === ck && m.nocons) return `<td class="na">${m.missing || "·"}</td>`;
+        const j = key === ck ? 0 : m.names.indexOf(key) + 1; if (key !== ck && j === 0) return `<td class="na">${m.missing || "·"}</td>`;
         const se = m.robust ? m.R.seR[j] : m.R.se[j], t = m.robust ? m.R.tR[j] : m.R.t[j], p = m.robust ? m.R.pR[j] : m.R.p[j];
         return `<td><span class="${p < 0.05 ? "sig" : ""}">${f(m.R.b[j], m.dec || 3)}</span><span class="se">(${f(se, m.dec || 3)})  ${m.tlab || "t"}=${f(t, 2)}  p=${fp(p)}</span></td>`;
       }).join("") + "</tr>";
