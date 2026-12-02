@@ -31,6 +31,7 @@ Everything runs in your browser. Nothing to install, no data uploaded, works on 
 | Assumptions | Heteroskedasticity & robust SEs | OLS stays unbiased but usual standard errors mislead; robust SEs; Breusch–Pagan and White tests |
 | Binary outcomes | Linear probability & logit | A 0/1 outcome: the LPM and its out-of-range predictions, why it is heteroskedastic by construction, logit coefficients, odds ratios and average marginal effects |
 | Time series | Trends & spurious regression | tsset and time plots, testing for a trend, spurious regression between trending or random-walk series, detrending, first differences, serial correlation and Newey–West |
+| Panel data | First differences & fixed effects | Unobserved unit effects and the bias of pooled OLS, first differences, the within (fixed-effects) transformation and LSDV, FD vs FE, year dummies, and why repeated cross sections cannot remove unit effects |
 
 ## A few things to keep in mind
 

@@ -400,7 +400,7 @@ const Lib = (() => {
     return O.join("\n");
   }
 
-  return { MAXN, stataOut, logit, logitOut, marginsOut, pZ, zcrit, normals, uniforms, nextSeed, lgamma, betai, gammaQ, pT, pF, pChi, tcrit, Fcrit, chiCrit, tpdf, Fpdf, inv, ols, mean, sd, sst, corr,
+  return { MAXN, g9, pad, stataOut, logit, logitOut, marginsOut, pZ, zcrit, normals, uniforms, nextSeed, lgamma, betai, gammaQ, pT, pF, pChi, tcrit, Fcrit, chiCrit, tpdf, Fpdf, inv, ols, mean, sd, sst, corr,
            f, fp, sgn, pct, css, mix, alpha, nice, range, chart, clip, dots, curve, line, band, area, vline, label, hist, histMax, message, regTable };
 })();
 if (typeof module !== "undefined") module.exports = Lib;

@@ -1016,6 +1016,221 @@ const ts = {
 wire("ts", ts, ["t-m-trend", "t-m-rw", "t-m-wn", "t-by", "t-bx", "t-sig", "t-n"], "t");
 
 // =====================================================================
+// Panel data: first differences and fixed effects (vs repeated cross sections)
+// =====================================================================
+const pan = {
+  seed: 31415, Z: null, mc: null, last: null,
+  TM: 10, M: [0, 1, 0.5, 2, 1.5, 3, 2.5, 4, 3.5, 5],    // common ups and downs over time, shared by x and y
+  P() { return { rcs: $("p-k-rcs").checked, T: num("p-T"), N: num("p-N"), b: num("p-b"), c: num("p-c"), sig: num("p-sig"), rho: num("p-rho"), yd: $("p-yd").checked }; },
+  normalsFor(seed, N) { return L.normals(seed, N * this.TM, 3); },
+  data(Z, p) {
+    const { N, T } = p, n = N * T, x = new Float64Array(n), y = new Float64Array(n), id = new Int32Array(n), per = new Int32Array(n);
+    const s = Math.sqrt(1 - p.c * p.c), u0 = p.rho < 1 ? 1 / Math.sqrt(1 - p.rho * p.rho) : 1;
+    for (let i = 0; i < N; i++) {
+      let u = 0;
+      for (let t = 0; t < T; t++) {
+        const k = i * T + t, z = i * this.TM + t, za = p.rcs ? Z[0][z] : Z[0][i * this.TM];   // a: fixed per unit in a panel, new each time in cross sections
+        u = p.rcs ? p.sig * Z[2][z] : t === 0 ? p.sig * u0 * Z[2][z] : p.rho * u + p.sig * Z[2][z];
+        x[k] = 10 + 0.5 * this.M[t] + 2 * (p.c * za + s * Z[1][z]);
+        y[k] = 20 + 3 * this.M[t] + p.b * x[k] + 5 * za + u;
+        id[k] = p.rcs ? k + 1 : i + 1; per[k] = t;
+      }
+    }
+    return { x, y, id, per, N, T, n, rcs: p.rcs };
+  },
+  // closed-form estimators via Frisch-Waugh-Lovell (fast enough for repeated samples)
+  fast(d, yd) {
+    const { x, y, N, T, n } = d;
+    const mxT = new Float64Array(T), myT = new Float64Array(T), mxI = new Float64Array(N), myI = new Float64Array(N); let mx = 0, my = 0;
+    for (let i = 0; i < N; i++) for (let t = 0; t < T; t++) { const k = i * T + t; mxT[t] += x[k] / N; myT[t] += y[k] / N; mxI[i] += x[k] / T; myI[i] += y[k] / T; mx += x[k] / n; my += y[k] / n; }
+    const slope = (gx, gy, df) => {
+      let sxy = 0, sxx = 0; for (let k = 0; k < gx.length; k++) { sxy += gx[k] * gy[k]; sxx += gx[k] * gx[k]; }
+      const b = sxy / sxx; let ssr = 0; for (let k = 0; k < gx.length; k++) { const r = gy[k] - b * gx[k]; ssr += r * r; }
+      return { b, se: Math.sqrt(ssr / df / sxx), df, gx, gy };
+    };
+    const px = new Float64Array(n), py = new Float64Array(n);
+    for (let i = 0; i < N; i++) for (let t = 0; t < T; t++) { const k = i * T + t; px[k] = x[k] - (yd ? mxT[t] : mx); py[k] = y[k] - (yd ? myT[t] : my); }
+    const pool = slope(px, py, n - (yd ? T : 1) - 1);
+    if (d.rcs) return { pool };
+    const fx = new Float64Array(n), fy = new Float64Array(n);
+    for (let i = 0; i < N; i++) for (let t = 0; t < T; t++) { const k = i * T + t; fx[k] = x[k] - mxI[i] - (yd ? mxT[t] - mx : 0); fy[k] = y[k] - myI[i] - (yd ? myT[t] - my : 0); }
+    const fe = slope(fx, fy, n - N - (yd ? T - 1 : 0) - 1);
+    const m = N * (T - 1), dx = new Float64Array(m), dy = new Float64Array(m), mdx = new Float64Array(T), mdy = new Float64Array(T); let adx = 0, ady = 0;
+    for (let i = 0; i < N; i++) for (let t = 1; t < T; t++) { const j = i * (T - 1) + t - 1, k = i * T + t; dx[j] = x[k] - x[k - 1]; dy[j] = y[k] - y[k - 1]; mdx[t] += dx[j] / N; mdy[t] += dy[j] / N; adx += dx[j] / m; ady += dy[j] / m; }
+    for (let i = 0; i < N; i++) for (let t = 1; t < T; t++) { const j = i * (T - 1) + t - 1; dx[j] -= yd ? mdx[t] : adx; dy[j] -= yd ? mdy[t] : ady; }
+    const fd = slope(dx, dy, m - (yd ? T - 1 : 1) - 1);
+    return { pool, fe, fd, withinShare: fx.reduce((s, v) => s + v * v, 0) / px.reduce((s, v) => s + v * v, 0) };
+  },
+  // the regressions as Stata runs them, for the table and the Stata panel
+  full(d, p) {
+    const { x, y, N, T, n, per } = d, yd = p.yd;
+    const dums = yd ? Array.from({ length: T - 1 }, (_, s) => Float64Array.from(per, t => t === s + 1 ? 1 : 0)) : [];
+    const pool = L.ols([x, ...dums], y);
+    if (p.rcs) return { pool };
+    const m = N * (T - 1), dx = new Float64Array(m), dy = new Float64Array(m), dper = new Int32Array(m);
+    for (let i = 0; i < N; i++) for (let t = 1; t < T; t++) { const j = i * (T - 1) + t - 1, k = i * T + t; dx[j] = x[k] - x[k - 1]; dy[j] = y[k] - y[k - 1]; dper[j] = t; }
+    const fdd = yd ? Array.from({ length: Math.max(0, T - 2) }, (_, s) => Float64Array.from(dper, t => t === s + 2 ? 1 : 0)) : [];
+    const fd = L.ols([dx, ...fdd], dy);
+    // within transformation with the grand mean added back, then a degrees-of-freedom correction: what xtreg, fe does
+    const mxI = new Float64Array(N), myI = new Float64Array(N);
+    for (let k = 0; k < n; k++) { mxI[Math.floor(k / T)] += x[k] / T; myI[Math.floor(k / T)] += y[k] / T; }
+    const mx = L.mean(x), my = L.mean(y);
+    const xt = Float64Array.from(x, (v, k) => v - mxI[Math.floor(k / T)] + mx), yt = Float64Array.from(y, (v, k) => v - myI[Math.floor(k / T)] + my);
+    const W = L.ols([xt, ...dums], yt), dfFE = n - N - (W.k - 1), sc = Math.sqrt(W.df / dfFE);
+    const se = W.se.map(v => v * sc), tt = W.b.map((v, j) => v / se[j]);
+    const fe = { ...W, se, t: tt, p: tt.map(v => L.pT(v, dfFE)), df: dfFE, rmse: W.rmse * sc };
+    // the rest of the xtreg header: unit effects, between and overall R², F tests
+    const bs = W.b.slice(2), xb = Float64Array.from(x, (v, k) => W.b[1] * v + (per[k] > 0 && yd ? bs[per[k] - 1] : 0));
+    const ui = Array.from(mxI, (v, i) => myI[i] - W.b[1] * v - (yd ? bs.reduce((s, w) => s + w, 0) / T : 0) - W.b[0]);
+    const uk = Float64Array.from(x, (_, k) => ui[Math.floor(k / T)]);
+    const su = L.sd(uk), sE = fe.rmse, kx = W.k - 1;
+    const Fw = ((W.sst - W.ssr) / kx) / (W.ssr / dfFE), Fu = ((pool.ssr - W.ssr) / (N - 1)) / (W.ssr / dfFE);
+    fe.xt = { su, sE, rho: su * su / (su * su + sE * sE), r2w: W.r2, r2b: L.corr(myI, Array.from(mxI, v => W.b[1] * v)) ** 2, r2o: L.corr(y, xb) ** 2,
+              cu: L.corr(uk, xb), Fw, pFw: L.pF(Fw, kx, dfFE), kx, Fu, pFu: L.pF(Fu, N - 1, dfFE) };
+    return { pool, fd, fe };
+  },
+  coefLine(nm, b, se, t, pv, df) {
+    const tc = L.tcrit(df, 0.05), P = L.pad, g = L.g9;
+    return `${P(nm.slice(0, 12), 12)} | ${P(g(b), 10)} ${P(g(se), 10)} ${P(t.toFixed(2), 8)} ${P(pv.toFixed(3), 7)}    ${P(g(b - tc * se), 9)}   ${P(g(b + tc * se), 9)}`;
+  },
+  addHeads(txt, heads) {                            // Stata-style group labels for factor variables and operators
+    const lines = txt.split("\n");
+    for (const [row, lab, blank] of heads) {
+      const i = lines.findIndex(l => l.startsWith(L.pad(row.slice(0, 12), 12) + " |"));
+      if (i >= 0) lines.splice(i, 0, ...(blank ? [" ".repeat(13) + "|"] : []), ...(lab ? [L.pad(lab, 12) + " |"] : []));
+    }
+    return lines.join("\n");
+  },
+  xtOut(F, d, p) {
+    const W = F.fe, X = W.xt, P = L.pad, row = (l, r) => l.padEnd(48) + r, O = [];
+    O.push(row("Fixed-effects (within) regression", `Number of obs     = ${P(d.n, 10)}`));
+    O.push(row("Group variable: id", `Number of groups  = ${P(d.N, 10)}`), "");
+    O.push(row("R-squared:", "Obs per group:"));
+    O.push(row(`     Within  = ${X.r2w.toFixed(4)}`, `${" ".repeat(14)}min = ${P(d.T, 10)}`));
+    O.push(row(`     Between = ${X.r2b.toFixed(4)}`, `${" ".repeat(14)}avg = ${P(d.T.toFixed(1), 10)}`));
+    O.push(row(`     Overall = ${X.r2o.toFixed(4)}`, `${" ".repeat(14)}max = ${P(d.T, 10)}`), "");
+    O.push(row("", `F(${X.kx}, ${W.df})`.padEnd(18) + `= ${P(X.Fw.toFixed(2), 10)}`));
+    O.push(row(`corr(u_i, Xb) = ${X.cu.toFixed(4)}`, "Prob > F".padEnd(18) + `= ${P(X.pFw.toFixed(4), 10)}`), "", "-".repeat(78));
+    O.push(`${P("y", 12)} | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]`, "-------------+" + "-".repeat(64));
+    O.push(this.coefLine("x", W.b[1], W.se[1], W.t[1], W.p[1], W.df));
+    if (p.yd) { O.push(" ".repeat(13) + "|", P("year", 12) + " |"); for (let s = 2; s < W.k; s++) O.push(this.coefLine(`${s} `, W.b[s], W.se[s], W.t[s], W.p[s], W.df)); O.push(" ".repeat(13) + "|"); }
+    O.push(this.coefLine("_cons", W.b[0], W.se[0], W.t[0], W.p[0], W.df), "-------------+" + "-".repeat(64));
+    O.push(`${P("sigma_u", 12)} | ${P(L.g9(X.su), 10)}`, `${P("sigma_e", 12)} | ${P(L.g9(X.sE), 10)}`, `${P("rho", 12)} | ${P(L.g9(X.rho), 10)}   (fraction of variance due to u_i)`, "-".repeat(78));
+    O.push(`F test that all u_i=0: F(${d.N - 1}, ${W.df}) = ${X.Fu.toFixed(2)}`.padEnd(62) + `Prob > F = ${X.pFu.toFixed(4)}`);
+    return O.join("\n");
+  },
+  render() {
+    const p = this.P(), Z = this.Z || (this.Z = this.normalsFor(this.seed, 500));
+    $("p-bo").textContent = f(p.b, 1); $("p-co").textContent = f(p.c, 2); $("p-sigo").textContent = f(p.sig, 1); $("p-rhoo").textContent = f(p.rho, 1);
+    $("p-dgp").innerHTML = `True model: y<sub>it</sub> = 20 <b>${sgn(p.b)}</b>·x<sub>it</sub> + δ<sub>t</sub> + a<sub>i</sub> + u<sub>it</sub> &nbsp;·&nbsp; a<sub>i</sub> ~ N(0, 5²), corr(x, a) = <b>${f(p.c, 2)}</b> &nbsp;·&nbsp; x and y share common shifts over time (δ<sub>t</sub>) &nbsp;·&nbsp; ${p.rcs ? "<b>repeated cross sections</b>: a new set of units every period" : `<b>panel</b>: the same units every period, u persistence ρ = <b>${f(p.rho, 1)}</b>`} &nbsp;·&nbsp; σ = <b>${p.sig.toFixed(1)}</b> &nbsp;·&nbsp; N = <b>${p.N}</b> per period, T = <b>${p.T}</b>, n = <b>${p.N * p.T}</b>`;
+    const d = this.data(Z, p), Fs = this.fast(d, p.yd), F = this.full(d, p);
+    this.last = { p, d, Fs, F };
+    const na = { R: null, names: ["x"], note: "not possible" };
+    const mods = [{ title: "Pooled OLS", cls: "c-short", R: F.pool, names: ["x"], r2: f(F.pool.r2, 4), rem: "no" },
+      p.rcs ? { ...na, title: "First differences" } : { title: "First differences", cls: "", R: F.fd, names: ["x"], r2: f(F.fd.r2, 4), rem: "yes, by differencing" },
+      p.rcs ? { ...na, title: "Fixed effects", cls: "c-long" } : { title: "Fixed effects (within)", cls: "c-long", R: F.fe, names: ["x"], r2: f(F.fe.r2, 4) + " (within)", rem: "yes, by demeaning" }];
+    $("p-tab").innerHTML = L.regTable(mods, [["x", "x (Δx in first differences)"], ["_cons", "constant"]],
+      [["R²", m => m.r2], ["Observations", m => m.R.n], ["Residual df", m => m.R.df], ["Year dummies", () => p.yd ? `yes (${p.T - 1})` : "no"], ["Removes a<sub>i</sub>?", m => m.rem]]);
+    const bias = F.pool.b[1] - p.b, pred = 2.5 * p.c;
+    let c = `<b>Pooled OLS</b>: β̂ = <span class="s">${f(F.pool.b[1], 4)}</span> vs true β = ${f(p.b, 2)} → off by <span class="s">${f(bias, 3)}</span><br>
+      expected bias = Cov(x, a) / Var(x) = (2 × 5 × ${f(p.c, 2)}) / 2² = <span class="m">2.5 × corr(x, a) =</span> ${f(pred, 3)}${p.yd ? "" : " <span class=\"m\">(approximately, without year dummies)</span>"}<br>`;
+    if (p.rcs) {
+      c += `<br><b>First differences and fixed effects</b>: <span class="r">not possible</span>. Every one of the ${p.N * p.T} observations is a different unit, so there is no earlier value of the same unit to subtract and no unit average to remove.<br>
+        <span class="m">More periods give more observations: se(β̂) = ${f(F.pool.se[1], 4)} with n = ${p.N * p.T}. The bias (expected ${f(pred, 3)}) does not shrink as n grows.</span>`;
+    } else {
+      const same = p.T === 2 && p.yd;
+      c += `<br><b>What survives the transformations</b><br>
+        share of the variation in x that is within units: ${pct(Fs.withinShare)} <span class="m">(the rest is between-unit variation, which FE and FD discard)</span><br>
+        <b>First differences</b>: β̂ = <span class="l">${f(F.fd.b[1], 4)}</span>, se = ${f(F.fd.se[1], 4)}, ${F.fd.n} observations <span class="m">(each unit loses its first period)</span><br>
+        <b>Fixed effects</b>: β̂ = <span class="l">${f(F.fe.b[1], 4)}</span>, se = ${f(F.fe.se[1], 4)}, df = ${F.fe.df} = ${p.N * p.T} − ${p.N} unit means − ${F.fe.k - 1} regressors<br>
+        ${same ? `<span class="l">T = 2 with a period dummy: FD and FE are identical, coefficient and standard error.</span>` : `<span class="m">FD and FE differ by ${f(F.fd.b[1] - F.fe.b[1], 4)}: both are unbiased here, but they weight the data differently.</span>`}<br><br>
+        <b>How big are the unit effects?</b> σ̂<sub>u</sub> = ${f(F.fe.xt.su, 3)} (true SD of a: 5) &nbsp;·&nbsp; σ̂<sub>e</sub> = ${f(F.fe.xt.sE, 3)} &nbsp;·&nbsp; ρ = ${f(F.fe.xt.rho, 3)} of the error variance is the unit effect<br>
+        F test that all a<sub>i</sub> = 0: F(${p.N - 1}, ${F.fe.df}) = ${f(F.fe.xt.Fu, 2)}, p = ${fp(F.fe.xt.pFu)} ${verdict(F.fe.xt.pFu < 0.05)}`;
+    }
+    $("p-calc").innerHTML = c;
+    // Stata
+    const yr = p.yd ? " i.year" : "", ynames = p.yd ? Array.from({ length: p.T - 1 }, (_, s) => `${s + 2} `) : [];
+    const poolTxt = this.addHeads(L.stataOut(F.pool, "y", ["x", ...ynames]), p.yd ? [["2 ", "year", true], ["_cons", null, true]] : []);
+    if (p.rcs) {
+      $("p-stata").textContent = [`. regress y x${yr}                // pooled OLS on the repeated cross sections`, "", poolTxt, "",
+        ". * every id appears in exactly one year:", ". xtset id year", ". regress D.y D.x                 // error: no observations, D.y is missing for every id"].join("\n");
+    } else {
+      const fdn = p.yd ? Array.from({ length: p.T - 2 }, (_, s) => `${s + 3} `) : [];
+      const fdTxt = this.addHeads(L.stataOut(F.fd, "D.y", ["D1.", ...fdn]), [["D1.", "x", false], ...(p.yd && p.T > 2 ? [["3 ", "year", true], ["_cons", null, true]] : [])]);
+      $("p-stata").textContent = [". xtset id year", "", `. regress y x${yr}                // pooled OLS`, "", poolTxt, "",
+        `. regress D.y D.x${yr}            // first differences`, "", fdTxt, "",
+        `. xtreg y x${yr}, fe              // fixed effects (within)`, "", this.xtOut(F, d, p), "",
+        `. regress y x${yr} i.id           // dummy for every unit (LSDV): coefficient on x = ${f(F.fe.b[1], 4)}, se = ${f(F.fe.se[1], 4)}`,
+        `. xtreg y x${yr}, fe vce(cluster id)   // standard errors robust to serial correlation within id`].join("\n");
+    }
+    this.draw();
+  },
+  draw() {
+    if (!this.last || !visible($("p-cvLev"))) return;
+    const { p, d, Fs, F } = this.last, cs = css("--short"), cl = css("--long");
+    const xr = L.range([d.x], 0.04), yr = L.range([d.y], 0.06), mx = L.mean(d.x), my = L.mean(d.y);
+    let P = L.chart($("p-cvLev"), xr, yr, { xlab: "x", ylab: "y" });
+    const al = d.n > 1500 ? 0.18 : d.n > 400 ? 0.3 : 0.45;
+    if (p.rcs) {
+      L.dots(P, d.x, d.y, k => L.mix(css("--seq-lo"), css("--seq-hi"), d.T > 1 ? d.per[k] / (d.T - 1) : 0), { alpha: Math.min(0.8, al + 0.3) });
+      $("p-leg1").innerHTML = `<span><i class="blk" style="background:var(--seq-lo)"></i>first period</span><span><i class="blk" style="background:var(--seq-hi)"></i>last period</span><span><i class="sw" style="background:var(--short)"></i>pooled OLS</span><span><i class="sw" style="background:var(--ink)"></i>true slope β</span>`;
+      $("p-note1").textContent = "Every point is a different unit. Units with a high a sit high and, when corr(x, a) > 0, to the right, which tilts the pooled line. With one observation per unit there is no way to separate a from x.";
+    } else {
+      L.dots(P, d.x, d.y, css("--dot"), { alpha: al });
+      const H = Math.min(6, d.N), b = F.fe.b[1];
+      for (let i = 0; i < H; i++) {
+        const xs = d.x.slice(i * d.T, (i + 1) * d.T), ys = d.y.slice(i * d.T, (i + 1) * d.T), xi = L.mean(xs), yi = L.mean(ys), lo = Math.min(...xs) - 0.4, hi = Math.max(...xs) + 0.4;
+        L.line(P, [lo, hi], [yi + b * (lo - xi), yi + b * (hi - xi)], cl, { width: 2.2 });
+        L.dots(P, xs, ys, cl, { alpha: 0.95, r: 3.6 });
+      }
+      $("p-leg1").innerHTML = `<span><i class="blk" style="background:var(--long)"></i>${Math.min(6, d.N)} units, followed over time, with the FE slope</span><span><i class="sw" style="background:var(--short)"></i>pooled OLS</span><span><i class="sw" style="background:var(--ink)"></i>true slope β</span>`;
+      $("p-note1").textContent = "Each highlighted unit sits at its own height (its a), and within a unit y rises with x at roughly the true slope. Pooled OLS compares across units, so it also picks up the link between a and x.";
+    }
+    L.curve(P, v => my + F.pool.b[1] * (v - mx), cs, { width: 2.5, N: 2 });
+    L.curve(P, v => my + p.b * (v - mx), css("--ink"), { width: 1.5, dash: [6, 4], N: 2 });
+    if (p.rcs) {
+      L.message($("p-cvFE"), "Not possible with repeated cross sections: each unit is observed once, so its own average is just that one observation and demeaning leaves nothing.");
+      L.message($("p-cvFD"), "Not possible with repeated cross sections: there is no earlier observation of the same unit to subtract.");
+    } else {
+      for (const [cv, E, col, lab] of [[$("p-cvFE"), Fs.fe, cl, p.yd ? "x − x̄ᵢ (also net of year means)" : "x − x̄ᵢ"], [$("p-cvFD"), Fs.fd, css("--ink"), p.yd ? "Δx (net of year means)" : "Δx (net of its mean)"]]) {
+        const Q = L.chart(cv, L.range([E.gx], 0.05), L.range([E.gy], 0.06), { xlab: lab, ylab: cv.id === "p-cvFE" ? "y − ȳᵢ" : "Δy", zeroY: true });
+        L.dots(Q, E.gx, E.gy, css("--dot"), { alpha: al });
+        L.curve(Q, v => E.b * v, col, { width: 2.5, N: 2 });
+      }
+    }
+    // repeated samples
+    const cv = $("p-cvMC");
+    if (!this.mc) { L.message(cv, "Press “Run 300 samples” to see the sampling distributions of the three estimators around the true β."); $("p-mcstats").innerHTML = ""; return; }
+    const mc = this.mc, sets = [mc.pool, ...(mc.rcs ? [] : [mc.fe, mc.fd])], all = sets.flat();
+    const xr2 = L.range([all], 0.05, [mc.p.b - 1e-9, mc.p.b + 1e-9]), bins = 40, bw = (xr2[1] - xr2[0]) / bins, R = mc.pool.length;
+    const peak = Math.max(...sets.map(v => L.histMax(v, xr2[0], xr2[1], bins))) / (R * bw);
+    P = L.chart(cv, xr2, [0, peak * 1.12], { xlab: "estimate of β", ylab: "density" });
+    L.hist(P, mc.pool, bins, cs, { scale: 1 / (R * bw), alpha: 0.45 });
+    if (!mc.rcs) {
+      L.hist(P, mc.fe, bins, cl, { scale: 1 / (R * bw), alpha: 0.45 });
+      const c = new Array(bins).fill(0); for (const v of mc.fd) { const i = Math.floor((v - xr2[0]) / bw); if (i >= 0 && i < bins) c[i]++; }
+      const xs = [], ys = []; c.forEach((k, i) => { xs.push(xr2[0] + i * bw, xr2[0] + (i + 1) * bw); ys.push(k / (R * bw), k / (R * bw)); });
+      L.line(P, xs, ys, css("--ink"), { width: 2 });
+    }
+    L.vline(P, mc.p.b, css("--reject"), { width: 2, label: "true β = " + f(mc.p.b, 2) });
+    const s3 = (lab, v, cov) => stat(lab, `mean ${f(L.mean(v), 3)} · SD ${f(L.sd(v), 4)} · coverage ${pct(cov)}`);
+    $("p-mcstats").innerHTML = s3("pooled OLS", mc.pool, mc.cPool) + (mc.rcs ? stat("first differences, fixed effects", "not possible: no unit is observed twice") : s3("first differences", mc.fd, mc.cFd) + s3("fixed effects", mc.fe, mc.cFe));
+  },
+  runMC() {
+    const p = this.P(), R = 300, pool = [], fe = [], fd = []; let cP = 0, cE = 0, cD = 0;
+    this.runs = (this.runs || 0) + 1;
+    const ok = (e) => Math.abs(e.b - p.b) <= L.tcrit(e.df, 0.05) * e.se;
+    for (let r = 0; r < R; r++) {
+      const d = this.data(this.normalsFor(this.seed + 7000 + 1000 * this.runs + r, p.N), p), E = this.fast(d, p.yd);
+      pool.push(E.pool.b); cP += ok(E.pool);
+      if (!p.rcs) { fe.push(E.fe.b); fd.push(E.fd.b); cE += ok(E.fe); cD += ok(E.fd); }
+    }
+    this.mc = { p, rcs: p.rcs, pool, fe, fd, cPool: cP / R, cFe: cE / R, cFd: cD / R };
+  }
+};
+wire("pan", pan, ["p-k-panel", "p-k-rcs", "p-T", "p-N", "p-b", "p-c", "p-sig", "p-rho", "p-yd"], "p");
+
+// =====================================================================
 // Least squares & R²
 // =====================================================================
 const ls = {
@@ -1358,7 +1573,7 @@ wire("anova", anova, ["a-b1", "a-sig", "a-n", "a-a", "a-xs"], "a");
 // Topic TOC, resizing, theme
 // =====================================================================
 // only tabs whose TOC entry, pane and module all exist, so a stale index.html cannot freeze the page
-const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "dum", "het", "bin", "ts"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
+const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "dum", "het", "bin", "ts", "pan"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
 const btns = keys.map(k => $("toc-" + k));
 keys.forEach((k, i) => {                       // pane heading from the TOC entry
   const b = btns[i], chap = b.closest(".chap"), h = document.createElement("h2");

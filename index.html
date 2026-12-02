@@ -42,6 +42,8 @@
         <button type="button" id="toc-bin" data-k="bin">Linear probability &amp; logit</button></div>
       <div class="chap"><span class="cht">Time series</span>
         <button type="button" id="toc-ts" data-k="ts">Trends &amp; spurious regression</button></div>
+      <div class="chap"><span class="cht">Panel data</span>
+        <button type="button" id="toc-pan" data-k="pan">First differences &amp; fixed effects</button></div>
     </nav>
     <div class="content">
   <!-- ============================== CH1: LEAST SQUARES ============================== -->
@@ -1067,13 +1069,102 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
     </div>
   </section>
 
+  <section id="pane-pan" aria-labelledby="toc-pan" class="pane" hidden>
+    <div class="dgp" id="p-dgp"></div>
+    <div class="app">
+      <aside class="rail" aria-label="Controls">
+        <div class="rail-label">Type of data</div>
+        <label class="check" for="p-k-panel"><input type="radio" name="p-kind" id="p-k-panel" value="panel" checked><span>Panel: the same units in every period</span></label>
+        <label class="check" for="p-k-rcs"><input type="radio" name="p-kind" id="p-k-rcs" value="rcs"><span>Repeated cross sections: new units in every period</span></label>
+        <div class="rail-label">Data</div>
+        <div class="ctl"><label for="p-T">Number of periods T <output id="p-To">4</output></label><input type="range" id="p-T" min="0" max="6" step="1" value="2" data-vals="2,3,4,5,6,8,10"></div>
+        <div class="ctl"><label for="p-N">Units per period N <output id="p-No">100</output></label><input type="range" id="p-N" min="0" max="4" step="1" value="2" data-vals="20,50,100,200,500"></div>
+        <div class="rail-label">True model</div>
+        <div class="ctl"><label for="p-b">True effect of x, β <output id="p-bo"></output></label><input type="range" id="p-b" min="-2" max="3" step="0.1" value="1"></div>
+        <div class="ctl"><label for="p-c">corr(x, unit effect a) <output id="p-co"></output></label><input type="range" id="p-c" min="-0.9" max="0.9" step="0.05" value="0.6"></div>
+        <span class="hint">a is everything about a unit that does not change over time and that we do not observe. If it is correlated with x, pooled OLS is biased.</span>
+        <div class="ctl"><label for="p-sig">σ (SD of the idiosyncratic error u) <output id="p-sigo"></output></label><input type="range" id="p-sig" min="1" max="10" step="0.5" value="3"></div>
+        <div class="ctl"><label for="p-rho">Persistence of u within a unit, ρ <output id="p-rhoo"></output></label><input type="range" id="p-rho" min="0" max="1" step="0.1" value="0"></div>
+        <span class="hint">u<sub>it</sub> = ρ·u<sub>i,t−1</sub> + e<sub>it</sub>. ρ = 1 is a random walk. Only matters for panel data.</span>
+        <label class="check" for="p-yd"><input type="checkbox" id="p-yd" checked><span>Include year dummies</span></label>
+        <div class="btns"><button type="button" class="act" id="p-new">Draw new sample</button></div>
+        <div class="rail-label">Try this</div>
+        <ol class="try">
+          <li>At the defaults, pooled OLS overstates β by about 1.5: units with a high a also tend to have a high x, so x gets credit for a. First differences and fixed effects both land near the true β = 1. In the first plot, each highlighted unit's own points rise with slope β; the steeper pooled line comes from comparing different units.</li>
+          <li>Set corr(x, a) = 0. Pooled OLS is now unbiased as well. It is not more precise, though: a is still sitting in its error, adding a lot of noise (SD 5) that FD and FE remove. Run the repeated samples and compare the SDs. Random effects, in Wooldridge Ch. 14, is the estimator designed for this case: a uncorrelated with x.</li>
+          <li>Set T = 2 with year dummies on. FD and FE give exactly the same coefficient and standard error. Now untick the year dummies: they no longer agree, because FD always has an intercept that soaks up the change between the two periods and FE without a period dummy does not.</li>
+          <li>Untick the year dummies at T = 4. x and y share the same ups and downs over time, which FE and FD now mistake for an effect of x. Year dummies cost little and are almost always worth including.</li>
+          <li>Push corr(x, a) to 0.9. Most of the variation in x is now a fixed unit trait, which differencing and demeaning remove, so the FD and FE standard errors balloon. A variable that never changes within a unit cannot be estimated with FE at all.</li>
+          <li>Run the repeated samples at ρ = 0, then at ρ = 1, and compare the SDs. With independent errors FE is the more precise of the two; with random-walk errors FD is, because differencing a random walk leaves independent errors. Also look at FD's coverage at ρ = 0: about 92%, not 95%. Differencing errors that were independent makes them negatively correlated over time, the same over-differencing problem as on the time-series page.</li>
+          <li>Switch to repeated cross sections. FD and FE are not available, because no unit is observed twice. Raise T and run the repeated samples: more periods make pooled OLS more precise, but its bias does not move.</li>
+        </ol>
+      </aside>
+      <main>
+        <div class="plots">
+          <section class="panel" aria-labelledby="p-h1">
+            <h2 id="p-h1">Levels: y against x</h2>
+            <div class="cv"><canvas id="p-cvLev" role="img" aria-label="Scatter of y against x with the pooled OLS line and highlighted units"></canvas></div>
+            <div class="legend" id="p-leg1"></div>
+            <p id="p-note1"></p>
+          </section>
+          <section class="panel" aria-labelledby="p-h2">
+            <h2 id="p-h2">Fixed effects: deviations from each unit's mean</h2>
+            <div class="cv"><canvas id="p-cvFE" role="img" aria-label="Within-transformed y against within-transformed x with the fixed-effects line"></canvas></div>
+            <div class="legend"><span><i class="sw" style="background:var(--long)"></i>FE slope</span></div>
+            <p>Subtract each unit's own average from y and from x. Whatever is constant within a unit, a included, disappears; the slope of what is left is the fixed-effects estimate.</p>
+          </section>
+          <section class="panel" aria-labelledby="p-h3">
+            <h2 id="p-h3">First differences: changes from one period to the next</h2>
+            <div class="cv"><canvas id="p-cvFD" role="img" aria-label="Change in y against change in x with the first-difference line"></canvas></div>
+            <div class="legend"><span><i class="sw" style="background:var(--ink)"></i>FD slope</span></div>
+            <p>Subtract last period's value from this period's, unit by unit. a is the same in both periods, so it cancels.</p>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="p-h4">
+          <h2 id="p-h4">Pooled OLS, first differences and fixed effects</h2>
+          <div class="tablewrap"><table id="p-tab"></table></div>
+          <p>All three include year dummies when the box is ticked; their coefficients are not shown. The fixed-effects constant is the one Stata's <code>xtreg, fe</code> reports: the average of the unit intercepts.</p>
+        </section>
+        <section class="panel" aria-labelledby="p-h5">
+          <h2 id="p-h5">Where the bias comes from, and how each method removes it</h2>
+          <div class="calc" id="p-calc"></div>
+          <div class="explain">
+            <p><b>The problem: unobserved heterogeneity.</b> Write the model as y<sub>it</sub> = β·x<sub>it</sub> + δ<sub>t</sub> + a<sub>i</sub> + u<sub>it</sub>. The unit effect a<sub>i</sub> (ability, geography, management quality, culture) is fixed over time and unobserved, so in pooled OLS it sits in the error. If it is correlated with x, that is omitted variable bias, and more data do not fix it. Wooldridge calls this heterogeneity bias.</p>
+            <p><b>First differences.</b> Subtract period t − 1 from period t for the same unit: Δy<sub>it</sub> = β·Δx<sub>it</sub> + Δδ<sub>t</sub> + Δu<sub>it</sub>. a<sub>i</sub> is gone because it did not change. You lose the first period of every unit, and you need x to change over time within units: a variable that is constant within units drops out entirely.</p>
+            <p><b>Fixed effects.</b> Subtract each unit's average over time: y<sub>it</sub> − ȳ<sub>i</sub> = β·(x<sub>it</sub> − x̄<sub>i</sub>) + … + (u<sub>it</sub> − ū<sub>i</sub>). a<sub>i</sub> equals its own average, so it is gone too. This is exactly the same as putting in a dummy for every unit (<code>regress y x i.id</code>, the LSDV regression), which is why the degrees of freedom subtract N.</p>
+            <p><b>FD or FE?</b> With T = 2 they are identical (with a period dummy). With more periods both are unbiased under strict exogeneity, and the choice is about precision: if the idiosyncratic errors u are serially uncorrelated, FE is more efficient; if they are close to a random walk, FD is. In real panels both x and the errors tend to be persistent within units, which makes the usual standard errors too small for either estimator; the standard practice is to cluster them by unit, <code>vce(cluster id)</code>.</p>
+            <p><b>Repeated cross sections are not panel data.</b> Drawing a new sample each period (the CPS, a yearly survey) gives you more observations and lets you track aggregate changes with year dummies, but each unit is observed once, so there is nothing to difference or demean. a<sub>i</sub> stays in the error and pooled OLS stays biased, however many periods you add. Repeated cross sections identify effects by other means, most often a difference-in-differences comparison of groups before and after a policy change.</p>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="p-h6">
+          <h2 id="p-h6">Repeated samples: 300 draws from the same model</h2>
+          <div class="btns"><button type="button" class="act ghost" id="p-mc">Run 300 samples</button></div>
+          <div class="cv wide"><canvas id="p-cvMC" role="img" aria-label="Sampling distributions of the pooled, first-difference and fixed-effects estimators"></canvas></div>
+          <div class="legend">
+            <span><i class="blk" style="background:var(--short);opacity:.5"></i>pooled OLS</span>
+            <span><i class="sw" style="background:var(--ink)"></i>first differences</span>
+            <span><i class="blk" style="background:var(--long);opacity:.5"></i>fixed effects</span>
+            <span><i class="sw" style="background:var(--reject)"></i>true β</span>
+          </div>
+          <div class="stats" id="p-mcstats"></div>
+          <p>A histogram centred on the true β means the estimator is unbiased; a narrower one means it is more precise. Coverage is how often the usual 95% confidence interval contains the true β, and it should be about 95%.</p>
+        </section>
+        <section class="panel" aria-labelledby="p-hst">
+          <h2 id="p-hst">The same analysis in Stata</h2>
+          <p>Commands as you would type them, with output and key numbers for this sample.</p>
+          <pre class="stata out" id="p-stata"></pre>
+        </section>
+      </main>
+    </div>
+  </section>
+
     </div>
   </div>
 
   <footer>All data are simulated: x₁ ~ N(10, 2²) and x₂ ~ N(20, 3²) unless a tab says otherwise, u ~ normal with mean 0. Coefficients, standard errors, tests and p-values are computed by OLS in your browser and match Stata's <code>regress</code> output.</footer>
 </div>
 
-<script src="js/lib.js?v=1573f638"></script>
-<script src="js/app.js?v=6587784c"></script>
+<script src="js/lib.js?v=d5ca8f7f"></script>
+<script src="js/app.js?v=ad9c0b0e"></script>
 </body>
 </html>
