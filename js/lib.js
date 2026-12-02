@@ -16,6 +16,11 @@ const Lib = (() => {
     return out;
   }
   const nextSeed = s => (Math.imul(s, 1103515245) + 12345) >>> 0;
+  function uniforms(seed, n, m) {
+    const u = uniform(seed), out = Array.from({ length: m }, () => new Float64Array(n));
+    for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) out[j][i] = u();
+    return out;
+  }
 
   // ---------- distributions ----------
   function lgamma(x) {
@@ -104,6 +109,19 @@ const Lib = (() => {
       out.VR = VR; out.seR = VR.map((r, j) => Math.sqrt(r[j]));
       out.tR = b.map((v, j) => v / out.seR[j]); out.pR = out.tR.map(v => pT(v, df));
     }
+    if (opt.hac !== undefined) {                         // Newey-West (Bartlett kernel) = Stata's newey, lag(L)
+      const Lg = opt.hac, S = X.map(() => new Float64Array(k));
+      for (let i = 0; i < n; i++) { const e2 = res[i] * res[i]; for (let a = 0; a < k; a++) { const xa = X[a][i] * e2; for (let c = 0; c < k; c++) S[a][c] += xa * X[c][i]; } }
+      for (let l = 1; l <= Lg; l++) {
+        const w = 1 - l / (Lg + 1);
+        for (let i = l; i < n; i++) { const ee = res[i] * res[i - l];
+          for (let a = 0; a < k; a++) for (let c = 0; c < k; c++) S[a][c] += w * ee * (X[a][i] * X[c][i - l] + X[a][i - l] * X[c][i]); }
+      }
+      const SM = Vi.map(r => Array.from({ length: k }, (_, c) => r.reduce((s, v, j) => s + v * S[j][c], 0)));
+      const VH = SM.map(r => Array.from({ length: k }, (_, c) => r.reduce((s, v, j) => s + v * Vi[j][c], 0) * n / df));
+      out.VH = VH; out.seH = VH.map((r, j) => Math.sqrt(Math.abs(r[j])));
+      out.tH = b.map((v, j) => v / out.seH[j]); out.pH = out.tH.map(v => pT(v, df));
+    }
     return out;
   }
   const mean = a => { let s = 0; for (const v of a) s += v; return s / a.length; };
@@ -171,6 +189,13 @@ const Lib = (() => {
       ctx.stroke(); ctx.setLineDash([]);
     });
   }
+  function line(P, xs, ys, color, o = {}) {           // connect the dots, e.g. a series over time
+    clip(P, ctx => {
+      ctx.strokeStyle = color; ctx.lineWidth = o.width || 1.8; ctx.setLineDash(o.dash || []); ctx.beginPath();
+      for (let i = 0; i < xs.length; i++) i ? ctx.lineTo(P.X(xs[i]), P.Y(ys[i])) : ctx.moveTo(P.X(xs[i]), P.Y(ys[i]));
+      ctx.stroke(); ctx.setLineDash([]);
+    });
+  }
   function band(P, lo, hi, color, o = {}) {           // lo/hi are functions of x
     clip(P, ctx => {
       const N = 120, xs = Array.from({ length: N + 1 }, (_, i) => P.xr[0] + (P.xr[1] - P.xr[0]) * i / N);
@@ -229,9 +254,10 @@ const Lib = (() => {
       if (!models.some(m => key === "_cons" || m.names.includes(key))) continue;
       h += `<tr><td>${lab}</td>` + models.map(m => {
         if (!m.R) return `<td class="na">${m.note || "·"}</td>`;
+        if (key === "_cons" && m.nocons) return `<td class="na">${m.missing || "·"}</td>`;
         const j = key === "_cons" ? 0 : m.names.indexOf(key) + 1; if (key !== "_cons" && j === 0) return `<td class="na">${m.missing || "·"}</td>`;
         const se = m.robust ? m.R.seR[j] : m.R.se[j], t = m.robust ? m.R.tR[j] : m.R.t[j], p = m.robust ? m.R.pR[j] : m.R.p[j];
-        return `<td><span class="${p < 0.05 ? "sig" : ""}">${f(m.R.b[j], m.dec || 3)}</span><span class="se">(${f(se, m.dec || 3)})  t=${f(t, 2)}  p=${fp(p)}</span></td>`;
+        return `<td><span class="${p < 0.05 ? "sig" : ""}">${f(m.R.b[j], m.dec || 3)}</span><span class="se">(${f(se, m.dec || 3)})  ${m.tlab || "t"}=${f(t, 2)}  p=${fp(p)}</span></td>`;
       }).join("") + "</tr>";
     }
     if (stats && stats.length) {
@@ -241,6 +267,67 @@ const Lib = (() => {
     return h + "</tbody>";
   }
 
+
+  // ---------- logit by Newton-Raphson (maximum likelihood) ----------
+  const log1pexp = x => x > 0 ? x + Math.log1p(Math.exp(-x)) : Math.log1p(Math.exp(x));
+  const pZ = z => pChi(z * z, 1);                       // two-sided normal p-value
+  const zcrit = alpha => bisect(m => pZ(m) > alpha, 0, 40);
+
+  // cols: regressors; binary: flags marking 0/1 regressors (discrete change instead of a derivative)
+  function logit(cols, y, opt = {}) {
+    const n = y.length, X = [new Float64Array(n).fill(1), ...cols], k = X.length;
+    let ybar = 0; for (let i = 0; i < n; i++) ybar += y[i]; ybar /= n;
+    if (!(ybar > 1e-12 && ybar < 1 - 1e-12)) return null;              // y never varies: nothing to fit
+    const index = bv => { const v = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < k; j++) s += bv[j] * X[j][i]; v[i] = s; } return v; };
+    const llOf = v => { let s = 0; for (let i = 0; i < n; i++) s += y[i] ? -log1pexp(-v[i]) : -log1pexp(v[i]); return s; };
+    let b = new Array(k).fill(0); b[0] = Math.log(ybar / (1 - ybar));  // start at the constant-only fit, as Stata does
+    const ll0 = n * (ybar * Math.log(ybar) + (1 - ybar) * Math.log(1 - ybar)), iters = [ll0];
+    let v = index(b), ll = llOf(v), p = null, Hi = null;
+    for (let it = 0; it < 50; it++) {
+      p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = 1 / (1 + Math.exp(-v[i]));
+      const g = X.map(a => { let s = 0; for (let i = 0; i < n; i++) s += a[i] * (y[i] - p[i]); return s; });
+      const H = X.map(a => X.map(c => { let s = 0; for (let i = 0; i < n; i++) s += a[i] * c[i] * p[i] * (1 - p[i]); return s; }));
+      Hi = inv(H); if (!Hi) return null;
+      const step = Hi.map(r => r.reduce((s, w, j) => s + w * g[j], 0));
+      if (step.every(s => Math.abs(s) < 1e-9)) break;
+      let lam = 1, nb = b, nv = v, nll = ll;                           // step halving keeps the likelihood rising
+      for (let h = 0; h < 25; h++) {
+        nb = b.map((w, j) => w + lam * step[j]); nv = index(nb); nll = llOf(nv);
+        if (isFinite(nll) && nll >= ll - 1e-12) break;
+        lam /= 2;
+      }
+      b = nb; v = nv; ll = nll; iters.push(ll);
+      if (b.some(w => Math.abs(w) > 60)) return null;                  // perfect prediction: no finite MLE
+    }
+    p = new Float64Array(n); for (let i = 0; i < n; i++) p[i] = 1 / (1 + Math.exp(-v[i]));
+    const V = Hi, se = V.map((r, j) => Math.sqrt(r[j]));
+    const z = b.map((w, j) => w / se[j]), pv = z.map(w => pZ(w));
+    const lr = 2 * (ll - ll0);
+    let hit = 0; for (let i = 0; i < n; i++) hit += (p[i] >= 0.5 ? 1 : 0) === y[i] ? 1 : 0;
+    // average marginal effects, with delta-method standard errors (Stata's margins, dydx(*))
+    const bin = opt.binary || [], ame = [], ameSE = [];
+    for (let j = 1; j < k; j++) {
+      const grad = new Array(k).fill(0); let m = 0;
+      if (bin[j - 1]) {
+        for (let i = 0; i < n; i++) {
+          const v1 = v[i] + b[j] * (1 - X[j][i]), v0 = v[i] - b[j] * X[j][i];
+          const p1 = 1 / (1 + Math.exp(-v1)), p0 = 1 / (1 + Math.exp(-v0)), l1 = p1 * (1 - p1), l0 = p0 * (1 - p0);
+          m += p1 - p0;
+          for (let c = 0; c < k; c++) { const xc = c === j ? 1 : X[c][i]; grad[c] += l1 * xc - l0 * (c === j ? 0 : X[c][i]); }
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const l = p[i] * (1 - p[i]); m += l * b[j];
+          for (let c = 0; c < k; c++) grad[c] += l * (1 - 2 * p[i]) * X[c][i] * b[j] + (c === j ? l : 0);
+        }
+      }
+      const gg = grad.map(w => w / n);
+      ame.push(m / n);
+      ameSE.push(Math.sqrt(Math.max(0, gg.reduce((s, w, a) => s + w * gg.reduce((t, u, c) => t + u * V[a][c], 0), 0))));
+    }
+    return { b, se, z, p: pv, V, n, k, df: n - k, ll, ll0, lr, plr: pChi(lr, k - 1), r2p: 1 - ll / ll0,
+             fit: p, iters, hit: hit / n, ame, ameSE, ameZ: ame.map((w, j) => w / ameSE[j]), ameP: ame.map((w, j) => pZ(w / ameSE[j])) };
+  }
 
   // ---------- Stata-style regress output (plain text) ----------
   function g9(v) {
@@ -284,7 +371,36 @@ const Lib = (() => {
     return L1.join("\n");
   }
 
-  return { MAXN, stataOut, normals, nextSeed, lgamma, betai, gammaQ, pT, pF, pChi, tcrit, Fcrit, chiCrit, tpdf, Fpdf, inv, ols, mean, sd, sst, corr,
-           f, fp, sgn, pct, css, mix, alpha, nice, range, chart, clip, dots, curve, band, area, vline, label, hist, histMax, message, regTable };
+  // ---------- Stata-style logit / margins output (plain text) ----------
+  function logitOut(M, yname, xnames, level = 0.95) {
+    const zc = zcrit(1 - level), lv = Math.round(level * 100), O = [];
+    M.iters.forEach((l, i) => O.push(`Iteration ${i}:  Log likelihood = ${pad(l.toFixed(6), 12)}  `));
+    O.push("", `Logistic regression${" ".repeat(36)}Number of obs = ${pad(M.n, 9)}`);
+    O.push(`${" ".repeat(55)}LR chi2(${M.k - 1})${" ".repeat(Math.max(1, 5 - String(M.k - 1).length))}= ${pad(M.lr.toFixed(2), 9)}`);
+    O.push(`${" ".repeat(55)}Prob > chi2   = ${pad(M.plr.toFixed(4), 9)}`);
+    O.push(`Log likelihood = ${M.ll.toFixed(6)}${" ".repeat(Math.max(1, 38 - M.ll.toFixed(6).length))}Pseudo R2     = ${pad(M.r2p.toFixed(4), 9)}`);
+    O.push("", "-".repeat(78));
+    O.push(`${pad(yname.slice(0, 12), 12)} | Coefficient  Std. err.      z    P>|z|     [${lv}% conf. interval]`);
+    O.push("-------------+" + "-".repeat(64));
+    const names = [...xnames, "_cons"], idx = [...xnames.map((_, i) => i + 1), 0];
+    names.forEach((nm, r) => { const j = idx[r];
+      O.push(`${pad(nm.slice(0, 12), 12)} | ${pad(g9(M.b[j]), 10)} ${pad(g9(M.se[j]), 10)} ${pad(M.z[j].toFixed(2), 8)} ${pad(M.p[j].toFixed(3), 7)}    ${pad(g9(M.b[j] - zc * M.se[j]), 9)}   ${pad(g9(M.b[j] + zc * M.se[j]), 9)}`); });
+    O.push("-".repeat(78));
+    return O.join("\n");
+  }
+  function marginsOut(M, xnames, level = 0.95) {
+    const zc = zcrit(1 - level), lv = Math.round(level * 100), O = [];
+    O.push(`Average marginal effects${" ".repeat(31)}Number of obs = ${pad(M.n, 9)}`);
+    O.push("Model VCE: OIM", "", "Expression: Pr(y), predict()", `dy/dx wrt:  ${xnames.join(" ")}`, "", "-".repeat(78));
+    O.push(`${" ".repeat(13)}|            Delta-method`);
+    O.push(`${" ".repeat(13)}|      dy/dx   std. err.      z    P>|z|     [${lv}% conf. interval]`);
+    O.push("-------------+" + "-".repeat(64));
+    xnames.forEach((nm, j) => O.push(`${pad(nm.slice(0, 12), 12)} | ${pad(g9(M.ame[j]), 10)} ${pad(g9(M.ameSE[j]), 10)} ${pad(M.ameZ[j].toFixed(2), 8)} ${pad(M.ameP[j].toFixed(3), 7)}    ${pad(g9(M.ame[j] - zc * M.ameSE[j]), 9)}   ${pad(g9(M.ame[j] + zc * M.ameSE[j]), 9)}`));
+    O.push("-".repeat(78));
+    return O.join("\n");
+  }
+
+  return { MAXN, stataOut, logit, logitOut, marginsOut, pZ, zcrit, normals, uniforms, nextSeed, lgamma, betai, gammaQ, pT, pF, pChi, tcrit, Fcrit, chiCrit, tpdf, Fpdf, inv, ols, mean, sd, sst, corr,
+           f, fp, sgn, pct, css, mix, alpha, nice, range, chart, clip, dots, curve, line, band, area, vline, label, hist, histMax, message, regTable };
 })();
 if (typeof module !== "undefined") module.exports = Lib;

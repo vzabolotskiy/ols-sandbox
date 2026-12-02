@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="css/style.css?v=591adfec">
+<link rel="stylesheet" href="css/style.css?v=0c8c9ca9">
 </head>
 <body>
 <div class="wrap">
@@ -38,6 +38,10 @@
         <button type="button" id="toc-dum" data-k="dum">Dummies &amp; the Chow test</button></div>
       <div class="chap"><span class="cht">Assumptions</span>
         <button type="button" id="toc-het" data-k="het">Heteroskedasticity &amp; robust SEs</button></div>
+      <div class="chap"><span class="cht">Binary outcomes</span>
+        <button type="button" id="toc-bin" data-k="bin">Linear probability &amp; logit</button></div>
+      <div class="chap"><span class="cht">Time series</span>
+        <button type="button" id="toc-ts" data-k="ts">Trends &amp; spurious regression</button></div>
     </nav>
     <div class="content">
   <!-- ============================== CH1: LEAST SQUARES ============================== -->
@@ -885,13 +889,191 @@ regress y mhat, noconstant    // coefficient = α̌</pre>
     </div>
   </section>
 
+  <section id="pane-bin" aria-labelledby="toc-bin" class="pane" hidden>
+    <div class="dgp" id="b-dgp"></div>
+    <div class="app">
+      <aside class="rail" aria-label="Controls">
+        <div class="rail-label">True model: P(y = 1 | x, D) = Λ(γ₀ + γ₁·x + γ₂·D)</div>
+        <div class="ctl"><label for="b-g1">Effect of x on the index γ₁ <output id="b-g1o"></output></label><input type="range" id="b-g1" min="0" max="1.5" step="0.05" value="0.6"></div>
+        <div class="ctl"><label for="b-g2">Effect of D on the index γ₂ <output id="b-g2o"></output></label><input type="range" id="b-g2" min="-2" max="2" step="0.1" value="0.8"></div>
+        <div class="ctl"><label for="b-base">Share of the sample with y = 1 <output id="b-baseo"></output></label><input type="range" id="b-base" min="0.05" max="0.95" step="0.05" value="0.5"></div>
+        <span class="hint">γ₀ is set behind the scenes so that the average probability matches this share. Push it towards 0 or 1 to move the data into the tails, where the two models disagree most.</span>
+        <div class="ctl"><label for="b-n">Sample size n <output id="b-no">200</output></label><input type="range" id="b-n" min="0" max="4" step="1" value="2" data-vals="50,100,200,500,1000"></div>
+        <div class="btns"><button type="button" class="act" id="b-new">Draw new sample</button></div>
+        <div class="rail-label">Try this</div>
+        <ol class="try">
+          <li>Start at a 50% share. The LPM line and the logit curve run almost on top of each other through the middle of the data, and the LPM slope is close to the logit average marginal effect. For a first look at a binary outcome the LPM is often enough.</li>
+          <li>Drag the share down to 0.10. The probabilities now sit in the tail, the logit curve bends, and the LPM line runs off below zero: look at the count of fitted probabilities outside [0, 1].</li>
+          <li>Compare the two LPM columns. The coefficients are identical, only the standard errors move. Var(y | x) = p(1 − p) depends on x, so the LPM is heteroskedastic by construction and the usual SEs are wrong. Always use <code>robust</code>.</li>
+          <li>Look at the third plot. The logit partial effect of x changes with x; the LPM imposes one constant effect. The average marginal effect is the single number that summarises the curve, and it is what the LPM slope is estimating.</li>
+          <li>Run the repeated samples at a 50% share, then at 0.10. In the middle both estimators land on the true average effect; in the tail the LPM drifts away from it while the logit AME stays centred.</li>
+          <li>Set n = 50 and a 0.05 share. Logit can fail here: with very few y = 1 the maximum likelihood estimates become unstable or do not exist at all (perfect prediction). The LPM always returns a number, which is part of its appeal and part of its danger.</li>
+        </ol>
+      </aside>
+      <main>
+        <div class="plots">
+          <section class="panel" aria-labelledby="b-h1">
+            <h2 id="b-h1">The data and the two fits</h2>
+            <div class="cv"><canvas id="b-cvFit" role="img" aria-label="Binary outcome against x with the linear probability line and the logit curve"></canvas></div>
+            <div class="legend">
+              <span><i class="sw" style="background:var(--short)"></i>LPM: p̂ = β̂₀ + β̂₁x</span>
+              <span><i class="sw" style="background:var(--long)"></i>logit: p̂ = Λ(γ̂₀ + γ̂₁x)</span>
+              <span><i class="sw dash"></i>true probability</span>
+            </div>
+            <p id="b-fitnote"></p>
+          </section>
+          <section class="panel" aria-labelledby="b-h2">
+            <h2 id="b-h2">Observed shares, by bin of x</h2>
+            <div class="cv"><canvas id="b-cvBin" role="img" aria-label="Share of y equal to one within bins of x, against the two fitted curves"></canvas></div>
+            <div class="legend"><span><i class="blk" style="background:var(--dot)"></i>share of y = 1 in the bin</span></div>
+            <p>Each dot is the fraction of observations with y = 1 in that slice of x, which estimates P(y = 1 | x) without assuming any shape. The curve that tracks the dots is the better description of the data.</p>
+          </section>
+          <section class="panel" aria-labelledby="b-h3">
+            <h2 id="b-h3">Partial effect of x on the probability</h2>
+            <div class="cv"><canvas id="b-cvME" role="img" aria-label="Marginal effect of x on the probability, logit versus the constant LPM slope"></canvas></div>
+            <div class="legend">
+              <span><i class="sw" style="background:var(--long)"></i>logit: γ̂₁·Λ(·)(1 − Λ(·))</span>
+              <span><i class="sw" style="background:var(--short)"></i>LPM slope (constant)</span>
+              <span><i class="sw dash"></i>logit average marginal effect</span>
+            </div>
+            <p>The logit effect is largest where the probability is near 0.5 and fades towards 0 and 1, which is the behaviour the LPM cannot reproduce.</p>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="b-h4">
+          <h2 id="b-h4">Linear probability model and logit, side by side</h2>
+          <div class="tablewrap"><table id="b-tab"></table></div>
+          <p>Scroll the table sideways if your screen is narrow. The two LPM columns are the same regression, reported with the usual and with heteroskedasticity-robust standard errors. The logit coefficients are in log-odds units and are <em>not</em> comparable to the others; the last column converts them into probability units as average marginal effects, which is what Stata's <code>margins, dydx(*)</code> reports.</p>
+        </section>
+        <section class="panel" aria-labelledby="b-h5">
+          <h2 id="b-h5">Fit, predictions and interpretation</h2>
+          <div class="stats" id="b-stats"></div>
+          <div class="calc" id="b-calc"></div>
+          <div class="explain">
+            <p><b>Why the LPM is heteroskedastic, always.</b> y takes only the values 0 and 1, so Var(y | x) = p(x)·(1 − p(x)). That depends on x unless p is constant, so assumption MLR.5 fails by construction, not by accident. The coefficients are still unbiased, but the usual standard errors are wrong, which is why the LPM is reported with <code>vce(robust)</code> as a matter of course.</p>
+            <p><b>What each number means.</b> An LPM coefficient is a change in probability: β̂₁ = 0.04 means one more unit of x raises the chance of y = 1 by about 4 percentage points, the same amount everywhere. A logit coefficient is a change in the log-odds, which no one can read directly. Two ways to make it readable: exponentiate it for an odds ratio (<code>logit, or</code>), or report the average marginal effect, the average over the sample of the slope of the probability curve. The AME is in the same units as the LPM coefficient, which is why the two are usually close.</p>
+            <p><b>What the LPM gets wrong.</b> Fitted probabilities can fall below 0 or above 1, which is not only untidy: it means the model is extrapolating a straight line into a region where the truth must flatten out. The effect of x also cannot really be constant everywhere, because a probability cannot keep rising forever. Both problems bite hardest when the data sit near 0 or 1, and hardly at all when most probabilities are in the middle.</p>
+            <p><b>Pseudo R² is not R².</b> Logit has no sum of squares to decompose. McFadden's pseudo R² = 1 − ln L / ln L₀ compares the fitted log-likelihood with that of a model with only a constant. It is bounded by 0 and 1 but is not a share of explained variance, and its values are typically much lower than an R² you would consider good. Do not compare it with the LPM's R², and do not compare it across different datasets.</p>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="b-h6">
+          <h2 id="b-h6">Repeated samples: 500 draws from the same model</h2>
+          <div class="btns"><button type="button" class="act ghost" id="b-mc">Run 500 samples</button></div>
+          <div class="cv wide"><canvas id="b-cvMC" role="img" aria-label="Sampling distributions of the LPM slope and the logit average marginal effect around the true average effect"></canvas></div>
+          <div class="legend">
+            <span><i class="blk" style="background:var(--short);opacity:.5"></i>LPM slope on x</span>
+            <span><i class="blk" style="background:var(--long);opacity:.5"></i>logit average marginal effect of x</span>
+            <span><i class="sw" style="background:var(--ink)"></i>true average marginal effect</span>
+          </div>
+          <div class="stats" id="b-mcstats"></div>
+          <p>Both estimators are aiming at the same thing: the average effect of x on the probability in this population. Neither is unbiased for it in small samples, but with probabilities in the middle of the range they agree closely; out in the tails the straight line cannot follow the curve and the LPM drifts.</p>
+        </section>
+        <section class="panel" aria-labelledby="b-hst">
+          <h2 id="b-hst">The same analysis in Stata</h2>
+          <p>Commands as you would type them, with output and key numbers for this sample.</p>
+          <pre class="stata out" id="b-stata"></pre>
+        </section>
+      </main>
+    </div>
+  </section>
+
+  <section id="pane-ts" aria-labelledby="toc-ts" class="pane" hidden>
+    <div class="dgp" id="t-dgp"></div>
+    <div class="app">
+      <aside class="rail" aria-label="Controls">
+        <div class="rail-label">What the two series are</div>
+        <label class="check" for="t-m-trend"><input type="radio" name="t-mode" id="t-m-trend" value="trend" checked><span>Trending: each series is a trend plus noise</span></label>
+        <label class="check" for="t-m-rw"><input type="radio" name="t-mode" id="t-m-rw" value="rw"><span>Random walks: each series wanders (unit root)</span></label>
+        <label class="check" for="t-m-wn"><input type="radio" name="t-mode" id="t-m-wn" value="wn"><span>Stationary: no trend, no persistence</span></label>
+        <span class="hint">In every case y and x are generated <b>independently</b>: the true effect of x on y is exactly zero.</span>
+        <div class="rail-label">Settings</div>
+        <div class="ctl"><label for="t-by">Trend in y, per period <output id="t-byo"></output></label><input type="range" id="t-by" min="-1" max="1" step="0.05" value="0.5"></div>
+        <div class="ctl"><label for="t-bx">Trend in x, per period <output id="t-bxo"></output></label><input type="range" id="t-bx" min="-1" max="1" step="0.05" value="0.3"></div>
+        <span class="hint">Trends apply to the trending case; a random walk has a drift of the same size.</span>
+        <div class="ctl"><label for="t-sig">σ (SD of the shocks) <output id="t-sigo"></output></label><input type="range" id="t-sig" min="1" max="20" step="0.5" value="5"></div>
+        <div class="ctl"><label for="t-n">Periods T <output id="t-no">100</output></label><input type="range" id="t-n" min="0" max="4" step="1" value="2" data-vals="40,60,100,200,500"></div>
+        <div class="btns"><button type="button" class="act" id="t-new">Draw new sample</button></div>
+        <div class="rail-label">Try this</div>
+        <ol class="try">
+          <li>Look at the regression of y on x alone. The t-statistic is huge and R² is high, yet x has no effect on y whatsoever. Both series are simply growing over time, and that shared movement is all the regression sees.</li>
+          <li>Add the time trend. The coefficient on x collapses towards zero and becomes insignificant: once each series is compared with its own trend, nothing is left to connect them.</li>
+          <li>Set the trend in x to 0 while keeping y's. Now there is no common trend, and the spurious relationship disappears without any correction.</li>
+          <li>Switch to random walks. The regression is spurious again, but now adding a trend does <em>not</em> fix it: the problem is persistence, not a deterministic trend. First differences do fix it.</li>
+          <li>Switch to stationary series. Everything behaves: t-statistics are small, residuals show no pattern, and the repeated samples reject about 5% of the time, as they should.</li>
+          <li>In the stationary case, look at the first-differences bar: it sits above 5%. Differencing a series that did not need it creates negative serial correlation in the errors (Δe<sub>t</sub> has correlation −0.5 with Δe<sub>t−1</sub>) and spoils the t-test. Differencing is a fix for unit roots, not a routine precaution.</li>
+          <li>Run the repeated samples in each of the three cases and compare the three rejection rates. This is the whole argument for checking trends and persistence before regressing one time series on another.</li>
+        </ol>
+      </aside>
+      <main>
+        <section class="panel" aria-labelledby="t-h1">
+          <h2 id="t-h1">The two series over time</h2>
+          <div class="cv strip"><canvas id="t-cvY" role="img" aria-label="Time plot of the series y"></canvas></div>
+          <div class="cv strip"><canvas id="t-cvX" role="img" aria-label="Time plot of the series x"></canvas></div>
+          <div class="legend">
+            <span><i class="sw" style="background:var(--long)"></i>y over time</span>
+            <span><i class="sw" style="background:var(--short)"></i>x over time</span>
+            <span><i class="sw dash"></i>fitted linear trend</span>
+          </div>
+          <p>This is what <code>tsset t</code> followed by <code>tsline</code> draws. Before running any regression on time-series data, plot each series against time and ask whether it trends, whether it wanders, and whether it has a seasonal pattern.</p>
+        </section>
+        <div class="plots">
+          <section class="panel" aria-labelledby="t-h2">
+            <h2 id="t-h2">y against x</h2>
+            <div class="cv"><canvas id="t-cvS" role="img" aria-label="Scatter of y against x with the fitted line, points shaded by time"></canvas></div>
+            <div class="legend"><span><i class="blk" style="background:var(--seq-lo)"></i>early periods</span><span><i class="blk" style="background:var(--seq-hi)"></i>late periods</span></div>
+            <p id="t-snote">The same scatter you would draw for cross-section data. The shading shows the order of the observations, which a scatter normally hides.</p>
+          </section>
+          <section class="panel" aria-labelledby="t-h3">
+            <h2 id="t-h3">Residuals of y on x, over time</h2>
+            <div class="cv"><canvas id="t-cvR" role="img" aria-label="Residuals from the regression of y on x plotted against time"></canvas></div>
+            <p>Residuals that stay above zero for long stretches and then below it are serially correlated: û<sub>t</sub> carries information about û<sub>t+1</sub>. With independent cross-section data this plot would be a shapeless band.</p>
+          </section>
+        </div>
+        <section class="panel" aria-labelledby="t-h4">
+          <h2 id="t-h4">Three regressions of y on x</h2>
+          <div class="tablewrap"><table id="t-tab"></table></div>
+          <p>The true coefficient on x is <b>zero</b> in all three. Levels regress y on x as it stands; the second adds a linear time trend; the third regresses the change in y on the change in x, which is what <code>D.y</code> and <code>D.x</code> mean once the data are <code>tsset</code>.</p>
+        </section>
+        <section class="panel" aria-labelledby="t-h5">
+          <h2 id="t-h5">Testing for a trend, and checking the residuals</h2>
+          <div class="calc" id="t-calc"></div>
+          <div class="explain">
+            <p><b>Testing for a trend.</b> Regress the series on t and look at the t-statistic on t. That is all a trend test is. If a series has a trend, it is a function of time, and so is every other trending series: two of them will look related whether or not they have anything to do with each other. Wooldridge calls this a spurious regression.</p>
+            <p><b>Why adding t fixes a trend.</b> By Frisch–Waugh–Lovell, regressing y on x and t gives the same coefficient on x as detrending both series first (regress each on t, keep the residuals) and then regressing one residual on the other. Including a trend is therefore exactly "compare the two series after taking out what each does on average over time", and it is also the honest way to report R²: the levels regression gets a high R² for the trivial reason that trends fit trends.</p>
+            <p><b>Persistence is a different problem.</b> A random walk y<sub>t</sub> = y<sub>t−1</sub> + e<sub>t</sub> has no deterministic trend, yet it wanders far from where it started and two independent walks will often drift together for long stretches. Adding t does not help, because there is no fixed trend to remove. The usual fix is to work in first differences, Δy<sub>t</sub> = y<sub>t</sub> − y<sub>t−1</sub>, which for a random walk is white noise. The Dickey–Fuller statistic below is the standard check; note that it does <em>not</em> use the usual t critical values.</p>
+            <p><b>Differencing is not free.</b> If a series is already stationary, differencing it makes things worse rather than better. Writing y<sub>t</sub> = 100 + b·t + e<sub>t</sub> gives Δy<sub>t</sub> = b + Δe<sub>t</sub>, and Δe<sub>t</sub> = e<sub>t</sub> − e<sub>t−1</sub> is serially correlated by construction, with a correlation of −0.5 at one lag. The usual standard errors are then wrong again, and the repeated samples below reject roughly twice as often as they should. Difference because the series has a unit root, not as a reflex.</p>
+            <p><b>Serially correlated errors.</b> With serial correlation OLS is still unbiased under strict exogeneity, but the usual standard errors are wrong, usually much too small, in the same way heteroskedasticity makes them wrong. Test it by regressing û<sub>t</sub> on û<sub>t−1</sub>: a significant coefficient means serial correlation. Durbin–Watson ≈ 2(1 − ρ̂) says the same thing on a different scale, with 2 meaning none. The quick fix for inference is Newey–West standard errors (<code>newey y x, lag(L)</code>), which are robust to both serial correlation and heteroskedasticity; the better fix is usually to model the dynamics, by differencing or by adding lags.</p>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="t-h6">
+          <h2 id="t-h6">Repeated samples: 500 draws of two unrelated series</h2>
+          <div class="btns"><button type="button" class="act ghost" id="t-mc">Run 500 samples</button></div>
+          <div class="cv wide"><canvas id="t-cvMC" role="img" aria-label="Distribution of the t-statistic on x across samples for the three specifications"></canvas></div>
+          <div class="legend">
+            <span><i class="blk" style="background:var(--short);opacity:.5"></i>t on x, levels</span>
+            <span><i class="sw" style="background:var(--long)"></i>t on x, with a trend</span>
+            <span><i class="sw" style="background:var(--ink)"></i>t on Δx, first differences</span>
+            <span><i class="sw dash"></i>±1.96</span>
+          </div>
+          <div class="bars" id="t-bars"></div>
+          <div class="stats" id="t-mcstats"></div>
+          <p>x never affects y, so every rejection here is a false positive, and a 5% test should produce about 5% of them. A t-statistic only behaves like a t-statistic when the series it is computed from are stationary and the errors are not serially correlated. Note that first differencing is not free: when the series did not need it, its rejection rate sits somewhat above 5% rather than on it.</p>
+        </section>
+        <section class="panel" aria-labelledby="t-hst">
+          <h2 id="t-hst">The same analysis in Stata</h2>
+          <p>Commands as you would type them, with output and key numbers for this sample.</p>
+          <pre class="stata out" id="t-stata"></pre>
+        </section>
+      </main>
+    </div>
+  </section>
+
     </div>
   </div>
 
   <footer>All data are simulated: x₁ ~ N(10, 2²) and x₂ ~ N(20, 3²) unless a tab says otherwise, u ~ normal with mean 0. Coefficients, standard errors, tests and p-values are computed by OLS in your browser and match Stata's <code>regress</code> output.</footer>
 </div>
 
-<script src="js/lib.js?v=32f0011c"></script>
-<script src="js/app.js?v=958c2fc4"></script>
+<script src="js/lib.js?v=1573f638"></script>
+<script src="js/app.js?v=6587784c"></script>
 </body>
 </html>

@@ -752,6 +752,270 @@ wire("dum", dum, ["d-d0", "d-d1", "d-share", "d-sig", "d-r", "d-n"], "d");
 
 
 // =====================================================================
+// Binary outcomes: the linear probability model and logit
+// =====================================================================
+const bin = {
+  seed: 50505, Z: null, U: null, useed: null, mc: null, last: null,
+  P() { return { g1: num("b-g1"), g2: num("b-g2"), base: num("b-base"), n: num("b-n") }; },
+  g0(p) { return Math.log(p.base / (1 - p.base)) - p.g1 * 10 - p.g2 * 0.5; },
+  unif() { if (this.useed !== this.seed) { this.useed = this.seed; this.U = L.uniforms(this.seed ^ 0x5bf03635, L.MAXN, 2); } return this.U; },
+  data(Z, Uu, p, n) {
+    const g0 = this.g0(p), x = new Float64Array(n), D = new Float64Array(n), y = new Float64Array(n), pr = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      x[i] = 10 + 2 * Z[0][i]; D[i] = Z[1][i] > 0 ? 1 : 0;
+      pr[i] = 1 / (1 + Math.exp(-(g0 + p.g1 * x[i] + p.g2 * D[i])));
+      y[i] = Uu[0][i] < pr[i] ? 1 : 0;
+    }
+    return { x, D, y, pr };
+  },
+  trueAME(p) {                                   // E[λ(index)]·γ₁ over x ~ N(10, 2²) and D ~ Bernoulli(0.5)
+    const g0 = this.g0(p); let s = 0, w = 0, M = 400;
+    for (let i = 0; i < M; i++) {
+      const z = -5 + 10 * (i + 0.5) / M, ph = Math.exp(-z * z / 2);
+      for (const d of [0, 1]) { const v = g0 + p.g1 * (10 + 2 * z) + p.g2 * d, q = 1 / (1 + Math.exp(-v)); s += ph * q * (1 - q) * 0.5; }
+      w += ph;
+    }
+    return p.g1 * s / w;
+  },
+  fitBoth(d) {
+    const R = L.ols([d.x, d.D], d.y, { robust: true }), M = L.logit([d.x, d.D], d.y, { binary: [false, true] });
+    return { R, M };
+  },
+  render() {
+    const p = this.P(), g0 = this.g0(p);
+    $("b-g1o").textContent = f(p.g1, 2); $("b-g2o").textContent = f(p.g2, 1); $("b-baseo").textContent = pct(p.base);
+    $("b-dgp").innerHTML = `True model: P(y = 1 | x, D) = Λ(<b>${f(g0, 2)}</b> ${sgn(p.g1, 2)}·x ${sgn(p.g2, 1)}·D) &nbsp;·&nbsp; Λ(z) = e<sup>z</sup>/(1 + e<sup>z</sup>) &nbsp;·&nbsp; x ~ N(10, 2²) &nbsp;·&nbsp; D = 1 for half the sample &nbsp;·&nbsp; average P(y = 1) = <b>${pct(p.base)}</b> &nbsp;·&nbsp; n = <b>${p.n}</b>`;
+    const d = this.data(getZ(this, 2), this.unif(), p, p.n), { R, M } = this.fitBoth(d);
+    const share = L.mean(d.y), ame = this.trueAME(p);
+    if (!R || !M) {
+      $("b-tab").innerHTML = ""; $("b-stats").innerHTML = "";
+      $("b-calc").innerHTML = `<span class="r">Logit cannot be estimated for this sample.</span> With only ${Math.round(share * p.n)} observations at y = 1, the two groups can be separated perfectly by a straight line, and the maximum likelihood estimates run off to infinity. Stata would drop observations and report “outcome does not vary”. Raise n or move the share of y = 1 towards the middle.`;
+      $("b-stata").textContent = ""; this.last = null; L.message($("b-cvFit"), "No logit fit for this sample."); return;
+    }
+    const Db = L.mean(d.D), lp = v => R.b[0] + R.b[1] * v + R.b[2] * Db, lg = v => 1 / (1 + Math.exp(-(M.b[0] + M.b[1] * v + M.b[2] * Db))), tr = v => 1 / (1 + Math.exp(-(g0 + p.g1 * v + p.g2 * Db)));
+    let lo = 0, hi = 0, mn = 2, mx = -1; for (let i = 0; i < p.n; i++) { const q = R.fit[i]; if (q < 0) lo++; if (q > 1) hi++; mn = Math.min(mn, q); mx = Math.max(mx, q); }
+    let hitL = 0; for (let i = 0; i < p.n; i++) hitL += (R.fit[i] >= 0.5 ? 1 : 0) === d.y[i] ? 1 : 0; hitL /= p.n;
+    const mem = p.n && (() => { const v = M.b[0] + M.b[1] * L.mean(d.x) + M.b[2] * Db, q = 1 / (1 + Math.exp(-v)); return M.b[1] * q * (1 - q); })();
+    this.last = { p, d, R, M, lp, lg, tr, ame, Db };
+    const asR = (b, se, z, pv, n) => ({ b, se, t: z, p: pv, n });
+    $("b-tab").className = "tight";
+    $("b-tab").innerHTML = L.regTable([
+      { title: "LPM, usual se", cls: "c-short", R, names: ["x", "D"], fit: f(R.r2, 4), hit: pct(hitL), rng: `${f(mn, 3)} to ${f(mx, 3)}` },
+      { title: "LPM, robust se", cls: "c-short", R, names: ["x", "D"], robust: true, fit: f(R.r2, 4), hit: pct(hitL), rng: `${f(mn, 3)} to ${f(mx, 3)}` },
+      { title: "Logit (log-odds)", cls: "c-long", tlab: "z", R: asR(M.b, M.se, M.z, M.p, M.n), names: ["x", "D"], fit: f(M.r2p, 4) + " (pseudo)", hit: pct(M.hit), rng: `${f(Math.min(...M.fit), 3)} to ${f(Math.max(...M.fit), 3)}` },
+      { title: "Logit AME", cls: "c-long", tlab: "z", nocons: true, R: asR([NaN, ...M.ame], [NaN, ...M.ameSE], [NaN, ...M.ameZ], [NaN, ...M.ameP], M.n), names: ["x", "D"], fit: "·", hit: "·", rng: "·" }],
+      [["x", "x"], ["D", "D"], ["_cons", "constant"]],
+      [["R² / pseudo R²", m => m.fit], ["Correctly predicted", m => m.hit], ["Range of fitted p̂", m => m.rng], ["Observations", m => m.R.n]]);
+    $("b-stats").innerHTML = stat("share with y = 1", pct(share)) + stat("LPM p̂ below 0", `${lo} of ${p.n}`) + stat("LPM p̂ above 1", `${hi} of ${p.n}`) +
+      stat("LPM slope on x", f(R.b[1], 4)) + stat("logit AME of x", f(M.ame[0], 4)) + stat("true average marginal effect", f(ame, 4));
+    $("b-fitnote").innerHTML = `Points are the data: y is 0 or 1 and nothing in between (jittered a little so they do not overlap). Both curves are drawn at D = ${f(Db, 2)}, the sample average. ` +
+      (lo + hi > 0 ? `<span class="r">${lo + hi} of the LPM's fitted probabilities fall outside [0, 1]</span> — the line crosses the dashed boundary inside the range of the data.` : `Here the LPM happens to stay inside [0, 1] over the data, so its main practical problem does not bite.`);
+    $("b-calc").innerHTML = `<b>LPM</b>: p̂ = ${f(R.b[0], 3)} ${sgn(R.b[1], 4)}·x ${sgn(R.b[2], 3)}·D<br>
+      β̂₁ = <span class="s">${f(R.b[1], 4)}</span> → one more unit of x raises P(y = 1) by about ${f(100 * R.b[1], 2)} percentage points, the same at every x.<br>
+      robust se = ${f(R.seR[1], 4)} vs usual se = ${f(R.se[1], 4)} <span class="m">(ratio ${f(R.seR[1] / R.se[1], 2)})</span><br><br>
+      <b>Logit</b>: γ̂₁ = <span class="l">${f(M.b[1], 4)}</span> in log-odds, which is not a probability effect.<br>
+      odds ratio e<sup>γ̂₁</sup> = ${f(Math.exp(M.b[1]), 4)} <span class="m">→ one more unit of x multiplies the odds of y = 1 by ${f(Math.exp(M.b[1]), 3)}</span><br>
+      average marginal effect = <span class="l">${f(M.ame[0], 4)}</span> (se ${f(M.ameSE[0], 4)}) &nbsp;·&nbsp; effect at the mean = ${f(mem, 4)}<br>
+      rule of thumb γ̂₁/4 = ${f(M.b[1] / 4, 4)} <span class="m">(the largest the logit effect can be, reached at p̂ = 0.5)</span><br><br>
+      <b>Side by side</b>: LPM slope ${f(R.b[1], 4)} vs logit AME ${f(M.ame[0], 4)} <span class="m">(difference ${f(R.b[1] - M.ame[0], 4)}; true value ${f(ame, 4)})</span><br>
+      effect of D: LPM ${f(R.b[2], 4)} vs logit AME ${f(M.ame[1], 4)} <span class="m">(for a dummy the logit AME is a discrete change, from D = 0 to D = 1)</span>`;
+    $("b-stata").textContent = [". regress y x D, vce(robust)", "", L.stataOut(R, "y", ["x", "D"], 0.95, true), "",
+      ". predict phat, xb", `. count if phat < 0 | phat > 1    // ${lo + hi}`, "",
+      ". logit y x i.D", "", L.logitOut(M, "y", ["x", "D"]), "",
+      ". margins, dydx(*)", "", L.marginsOut(M, ["x", "D"]), "",
+      `. logit y x i.D, or               // odds ratio on x = ${f(Math.exp(M.b[1]), 4)}`,
+      `. estat classification            // correctly classified = ${pct(M.hit)}`,
+      ". margins, at(x = (6 (2) 14))     // predicted probabilities across x",
+      ". * probit is the same idea with the normal cdf: probit y x i.D"].join("\n");
+    this.draw();
+  },
+  draw() {
+    if (!this.last || !visible($("b-cvFit"))) return;
+    const { p, d, R, M, lp, lg, tr, ame, Db } = this.last, cs = css("--short"), cl = css("--long");
+    const xr = L.range([d.x], 0.04), U = this.unif();
+    let P = L.chart($("b-cvFit"), xr, [Math.min(-0.18, lp(xr[0]), lp(xr[1])), Math.max(1.18, lp(xr[0]), lp(xr[1]))], { xlab: "x", ylab: "y   /   P(y = 1)" });
+    L.curve(P, () => 0, css("--muted"), { dash: [3, 3], width: 1, N: 2 }); L.curve(P, () => 1, css("--muted"), { dash: [3, 3], width: 1, N: 2 });
+    L.dots(P, d.x, Array.from(d.y, (v, i) => v + (U[1][i] - 0.5) * 0.1), css("--dot"), { alpha: 0.5 });
+    L.curve(P, tr, css("--ink"), { dash: [6, 4], width: 2 });
+    L.curve(P, lp, cs, { width: 2.5, N: 2 }); L.curve(P, lg, cl, { width: 2.5 });
+    // observed shares by bin
+    const B = 10, lo = xr[0], bw = (xr[1] - xr[0]) / B, cnt = new Array(B).fill(0), sum = new Array(B).fill(0);
+    for (let i = 0; i < p.n; i++) { const k = Math.max(0, Math.min(B - 1, Math.floor((d.x[i] - lo) / bw))); cnt[k]++; sum[k] += d.y[i]; }
+    const bx = [], by = []; for (let k = 0; k < B; k++) if (cnt[k] > 0) { bx.push(lo + (k + 0.5) * bw); by.push(sum[k] / cnt[k]); }
+    P = L.chart($("b-cvBin"), xr, [-0.05, 1.05], { xlab: "x", ylab: "share with y = 1" });
+    L.curve(P, lp, cs, { width: 2, N: 2 }); L.curve(P, lg, cl, { width: 2 });
+    L.dots(P, bx, by, css("--dot"), { alpha: 0.95, r: 5 });
+    // marginal effect of x
+    const me = v => { const q = lg(v); return M.b[1] * q * (1 - q); };
+    const vals = [me(xr[0]), me(xr[1]), me((xr[0] + xr[1]) / 2), R.b[1], M.ame[0], 0];
+    P = L.chart($("b-cvME"), xr, [Math.min(...vals) - 0.01, Math.max(...vals) + 0.01], { xlab: "x", ylab: "∂P(y = 1)/∂x", zeroY: true });
+    L.curve(P, me, cl, { width: 2.5 });
+    L.curve(P, () => R.b[1], cs, { width: 2.5, N: 2 });
+    L.curve(P, () => M.ame[0], cl, { dash: [6, 4], width: 1.8, N: 2 });
+    // repeated samples
+    const cv = $("b-cvMC");
+    if (!this.mc) { L.message(cv, "Press “Run 500 samples” to compare the LPM slope with the logit average marginal effect across samples."); $("b-mcstats").innerHTML = ""; return; }
+    const mc = this.mc, all = mc.lpm.concat(mc.ame), xr2 = L.range([all], 0.06, [mc.true0 - 1e-9, mc.true0 + 1e-9]), bins = 36, bw2 = (xr2[1] - xr2[0]) / bins;
+    const h1 = L.histMax(mc.lpm, xr2[0], xr2[1], bins), h2 = L.histMax(mc.ame, xr2[0], xr2[1], bins);
+    P = L.chart(cv, xr2, [0, Math.max(h1, h2) / (mc.lpm.length * bw2) * 1.12], { xlab: "estimated average effect of x on P(y = 1)", ylab: "density" });
+    L.hist(P, mc.lpm, bins, css("--short"), { scale: 1 / (mc.lpm.length * bw2), alpha: 0.45 });
+    L.hist(P, mc.ame, bins, css("--long"), { scale: 1 / (mc.ame.length * bw2), alpha: 0.45 });
+    L.vline(P, mc.true0, css("--ink"), { width: 2, label: "true AME = " + f(mc.true0, 4) });
+    $("b-mcstats").innerHTML = stat("true average marginal effect", f(mc.true0, 4)) +
+      stat("mean LPM slope", f(L.mean(mc.lpm), 4) + ` (off by ${f(L.mean(mc.lpm) - mc.true0, 4)})`) +
+      stat("mean logit AME", f(L.mean(mc.ame), 4) + ` (off by ${f(L.mean(mc.ame) - mc.true0, 4)})`) +
+      stat("SD of the LPM slope", f(L.sd(mc.lpm), 4)) + stat("SD of the logit AME", f(L.sd(mc.ame), 4)) +
+      (mc.fail ? stat("samples where logit failed", `${mc.fail} of ${mc.fail + mc.ame.length}`) : "");
+  },
+  runMC() {
+    const p = this.P(), N = 500, lpm = [], ame = []; let fail = 0;
+    this.runs = (this.runs || 0) + 1;
+    for (let r = 0; r < N; r++) {
+      const s = this.seed + 6100 + 1000 * this.runs + r;
+      const d = this.data(L.normals(s, p.n, 2), L.uniforms(s ^ 0x5bf03635, p.n, 1), p, p.n);
+      const R = L.ols([d.x, d.D], d.y), M = L.logit([d.x, d.D], d.y, { binary: [false, true] });
+      if (!R || !M) { fail++; continue; }
+      lpm.push(R.b[1]); ame.push(M.ame[0]);
+    }
+    this.mc = { p, lpm, ame, fail, true0: this.trueAME(p) };
+  }
+};
+wire("bin", bin, ["b-g1", "b-g2", "b-base", "b-n"], "b");
+
+// =====================================================================
+// Time series: trends, tsset and spurious regression
+// =====================================================================
+const ts = {
+  seed: 19171, Z: null, mc: null, last: null,
+  P() { return { mode: $("t-m-rw").checked ? "rw" : $("t-m-wn").checked ? "wn" : "trend", by: num("t-by"), bx: num("t-bx"), sig: num("t-sig"), n: num("t-n") }; },
+  lag(T) { return Math.max(1, Math.floor(4 * Math.pow(T / 100, 2 / 9))); },   // the usual rule of thumb for Newey-West
+  data(Z, p, T) {
+    const y = new Float64Array(T), x = new Float64Array(T), t = new Float64Array(T);
+    let ya = 100, xa = 50;
+    for (let i = 0; i < T; i++) {
+      t[i] = i + 1;
+      if (p.mode === "rw") { ya += p.by + p.sig * Z[0][i]; xa += p.bx + p.sig * Z[1][i]; y[i] = ya; x[i] = xa; }
+      else if (p.mode === "wn") { y[i] = 100 + p.sig * Z[0][i]; x[i] = 50 + p.sig * Z[1][i]; }
+      else { y[i] = 100 + p.by * t[i] + p.sig * Z[0][i]; x[i] = 50 + p.bx * t[i] + p.sig * Z[1][i]; }
+    }
+    return { y, x, t };
+  },
+  diff(a) { const o = new Float64Array(a.length - 1); for (let i = 1; i < a.length; i++) o[i - 1] = a[i] - a[i - 1]; return o; },
+  stats(d, p) {
+    const T = d.y.length, Lg = this.lag(T);
+    const lev = L.ols([d.x], d.y, { hac: Lg }), trd = L.ols([d.x, d.t], d.y), dif = L.ols([this.diff(d.x)], this.diff(d.y));
+    const Ty = L.ols([d.t], d.y), Tx = L.ols([d.t], d.x);
+    const u = lev.res, u0 = u.slice(0, T - 1), u1 = u.slice(1);
+    const ar = L.ols([u0], u1);
+    let dw = 0, s0 = 0; for (let i = 0; i < T; i++) { if (i) dw += (u[i] - u[i - 1]) ** 2; s0 += u[i] * u[i]; }
+    const dy = this.diff(d.y), df = L.ols([d.y.slice(0, T - 1)], dy);          // Dickey-Fuller: Δy on lagged y
+    return { T, Lg, lev, trd, dif, Ty, Tx, ar, dw: dw / s0, df };
+  },
+  render() {
+    const p = this.P();
+    $("t-byo").textContent = f(p.by, 2); $("t-bxo").textContent = f(p.bx, 2); $("t-sigo").textContent = f(p.sig, 1);
+    const desc = p.mode === "rw" ? `y<sub>t</sub> = y<sub>t−1</sub> + <b>${f(p.by, 2)}</b> + e<sub>t</sub> &nbsp;·&nbsp; x<sub>t</sub> = x<sub>t−1</sub> + <b>${f(p.bx, 2)}</b> + v<sub>t</sub> &nbsp;·&nbsp; <b>random walks with drift</b>`
+      : p.mode === "wn" ? `y<sub>t</sub> = 100 + e<sub>t</sub> &nbsp;·&nbsp; x<sub>t</sub> = 50 + v<sub>t</sub> &nbsp;·&nbsp; <b>stationary, no trend</b>`
+      : `y<sub>t</sub> = 100 + <b>${f(p.by, 2)}</b>·t + e<sub>t</sub> &nbsp;·&nbsp; x<sub>t</sub> = 50 + <b>${f(p.bx, 2)}</b>·t + v<sub>t</sub> &nbsp;·&nbsp; <b>trend plus noise</b>`;
+    $("t-dgp").innerHTML = `${desc} &nbsp;·&nbsp; e and v are independent: <b>x has no effect on y</b> &nbsp;·&nbsp; σ = <b>${p.sig.toFixed(1)}</b> &nbsp;·&nbsp; T = <b>${p.n}</b>`;
+    const d = this.data(getZ(this, 2), p, p.n), S = this.stats(d, p);
+    this.last = { p, d, S };
+    const tcL = L.tcrit(S.lev.df, 0.05);
+    const nw = `${f(S.lev.seH[1], 4)}  <span class="m">(t = ${f(S.lev.tH[1], 2)})</span>`;
+    $("t-tab").innerHTML = L.regTable([
+      { title: "Levels: y on x", cls: "c-short", R: S.lev, names: ["x"], nw },
+      { title: "With a trend: y on x, t", cls: "", R: S.trd, names: ["x", "t"], nw: "·" },
+      { title: "Differences: Δy on Δx", cls: "c-long", R: S.dif, names: ["dx"], nw: "·" }],
+      [["x", "x"], ["t", "t (time trend)"], ["dx", "Δx"], ["_cons", "constant"]],
+      [["R²", m => f(m.R.r2, 4)], ["Root MSE (σ̂)", m => f(m.R.rmse, 3)], ["Observations", m => m.R.n], [`Newey–West se on x, lag ${S.Lg}`, m => m.nw]]);
+    const sigY = Math.abs(S.Ty.t[1]) > L.tcrit(S.Ty.df, 0.05), sigX = Math.abs(S.Tx.t[1]) > L.tcrit(S.Tx.df, 0.05);
+    const sigLev = Math.abs(S.lev.t[1]) > tcL, sigTrd = Math.abs(S.trd.t[1]) > L.tcrit(S.trd.df, 0.05), sigDif = Math.abs(S.dif.t[1]) > L.tcrit(S.dif.df, 0.05);
+    const sigAR = Math.abs(S.ar.t[1]) > L.tcrit(S.ar.df, 0.05), dfRej = S.df.t[1] < -2.86;
+    $("t-calc").innerHTML = `<b>Is there a trend?</b> Regress each series on t.<br>
+      y on t: coefficient ${f(S.Ty.b[1], 4)}, t = <span class="${sigY ? "l" : "m"}">${f(S.Ty.t[1], 2)}</span>, p = ${fp(S.Ty.p[1])} ${verdict(sigY)} <span class="m">(H₀: no trend in y)</span><br>
+      x on t: coefficient ${f(S.Tx.b[1], 4)}, t = <span class="${sigX ? "l" : "m"}">${f(S.Tx.t[1], 2)}</span>, p = ${fp(S.Tx.p[1])} ${verdict(sigX)}<br>
+      ${sigY && sigX ? `<span class="s">Both series trend, so they move together whether or not they are related.</span>` : `<span class="m">At most one series trends here, so a shared trend cannot be driving the regression.</span>`}<br><br>
+      <b>The regression of y on x</b> (true coefficient: 0)<br>
+      levels: β̂ = ${f(S.lev.b[1], 4)}, t = <span class="${sigLev ? "r" : "l"}">${f(S.lev.t[1], 2)}</span>, R² = ${f(S.lev.r2, 4)} ${verdict(sigLev)}<br>
+      with a trend: β̂ = ${f(S.trd.b[1], 4)}, t = <span class="${sigTrd ? "r" : "l"}">${f(S.trd.t[1], 2)}</span> ${verdict(sigTrd)}<br>
+      first differences: β̂ = ${f(S.dif.b[1], 4)}, t = <span class="${sigDif ? "r" : "l"}">${f(S.dif.t[1], 2)}</span> ${verdict(sigDif)}<br>
+      <span class="m">Every rejection here is a false positive: x does not belong in the model at all.</span><br><br>
+      <b>Serial correlation in the residuals of the levels regression</b><br>
+      û<sub>t</sub> on û<sub>t−1</sub>: ρ̂ = <span class="${sigAR ? "s" : "l"}">${f(S.ar.b[1], 4)}</span>, t = ${f(S.ar.t[1], 2)}, p = ${fp(S.ar.p[1])} ${verdict(sigAR)} <span class="m">(H₀: no serial correlation)</span><br>
+      Durbin–Watson = ${f(S.dw, 3)} <span class="m">≈ 2(1 − ρ̂) = ${f(2 * (1 - S.ar.b[1]), 3)}; 2 means none, near 0 means strong positive</span><br>
+      Newey–West se on x = ${f(S.lev.seH[1], 4)} vs usual ${f(S.lev.se[1], 4)} <span class="m">(ratio ${f(S.lev.seH[1] / S.lev.se[1], 2)})</span><br><br>
+      <b>Unit root check on y</b> (Dickey–Fuller: regress Δy<sub>t</sub> on y<sub>t−1</sub>)<br>
+      t = <span class="${dfRej ? "l" : "s"}">${f(S.df.t[1], 2)}</span> vs the Dickey–Fuller 5% critical value <span class="r">−2.86</span> ${verdict(dfRej)} <span class="m">(H₀: y has a unit root. This statistic does <b>not</b> use the usual t table.)</span>`;
+    $("t-stata").textContent = [". gen t = _n", ". tsset t", ". tsline y x", "",
+      `. regress y t                    // trend in y: t = ${f(S.Ty.t[1], 2)}, p = ${pS(S.Ty.p[1])}`,
+      `. regress x t                    // trend in x: t = ${f(S.Tx.t[1], 2)}, p = ${pS(S.Tx.p[1])}`, "",
+      ". regress y x                    // levels", "", L.stataOut(S.lev, "y", ["x"]), "",
+      ". regress y x t                  // adding a linear time trend", "", L.stataOut(S.trd, "y", ["x", "t"]), "",
+      ". regress D.y D.x                // first differences", "", L.stataOut(S.dif, "D.y", ["D.x"]), "",
+      ". predict uhat, residuals",
+      `. regress uhat L.uhat            // AR(1) test: rho-hat = ${f(S.ar.b[1], 4)}, t = ${f(S.ar.t[1], 2)}`,
+      `. estat dwatson                  // Durbin-Watson = ${f(S.dw, 4)}`, "",
+      `. newey y x, lag(${S.Lg})               // se on x = ${f(S.lev.seH[1], 4)} vs ${f(S.lev.se[1], 4)}`,
+      `. dfuller y                      // Z(t) = ${f(S.df.t[1], 2)}, 5% critical value -2.86`,
+      ". * seasonality, if the data are monthly or quarterly:",
+      ". * reg y x i.month"].join("\n");
+    this.draw();
+  },
+  draw() {
+    if (!this.last || !visible($("t-cvY"))) return;
+    const { p, d, S } = this.last, cl = css("--long"), cs = css("--short"), T = p.n;
+    const strip = (cv, v, col, lab, Tr) => {
+      const P = L.chart(cv, [1, T], L.range([v], 0.1), { xlab: "t", ylab: lab, nx: 6, ny: 4 });
+      L.line(P, d.t, v, col, { width: 1.8 });
+      L.curve(P, w => Tr.b[0] + Tr.b[1] * w, css("--ink"), { dash: [6, 4], width: 1.5, N: 2 });
+    };
+    strip($("t-cvY"), d.y, cl, "y", S.Ty); strip($("t-cvX"), d.x, cs, "x", S.Tx);
+    let P = L.chart($("t-cvS"), L.range([d.x], 0.05), L.range([d.y], 0.08), { xlab: "x", ylab: "y" });
+    L.dots(P, d.x, d.y, i => L.mix(css("--seq-lo"), css("--seq-hi"), i / (T - 1)), { alpha: 0.85 });
+    L.curve(P, v => S.lev.b[0] + S.lev.b[1] * v, css("--ink"), { width: 2, N: 2 });
+    P = L.chart($("t-cvR"), [1, T], L.range([S.lev.res], 0.1), { xlab: "t", ylab: "residual û", zeroY: true, nx: 6 });
+    L.line(P, d.t, S.lev.res, css("--muted"), { width: 1.8 });
+    const cv = $("t-cvMC");
+    if (!this.mc) { L.message(cv, "Press “Run 500 samples” to see how often each specification finds an effect that is not there."); $("t-bars").innerHTML = ""; $("t-mcstats").innerHTML = ""; return; }
+    const mc = this.mc, srt = mc.lev.map(Math.abs).sort((a, b) => a - b);
+    const lim = Math.min(Math.max(6, srt[Math.floor(0.98 * srt.length)]), 20);
+    const bins = 48, bw = 2 * lim / bins, N = mc.lev.length;
+    const step = (vals, col, fill) => {
+      const c = new Array(bins).fill(0); let out = 0;
+      for (const v of vals) { const i = Math.floor((v + lim) / bw); if (i >= 0 && i < bins) c[i]++; else out++; }
+      const xs = [], ys = [];
+      c.forEach((k, i) => { xs.push(-lim + i * bw, -lim + (i + 1) * bw); ys.push(k / (N * bw), k / (N * bw)); });
+      if (fill) L.hist(P, vals, bins, col, { scale: 1 / (N * bw), alpha: 0.35 });
+      L.line(P, xs, ys, col, { width: 2 });
+      return out;
+    };
+    const peak = Math.max(...[mc.lev, mc.trd, mc.dif].map(v => L.histMax(v, -lim, lim, bins) / (N * bw)));
+    P = L.chart(cv, [-lim, lim], [0, peak * 1.12], { xlab: "t-statistic on x (true effect: zero)", ylab: "density" });
+    const off = step(mc.lev, cs, true) + step(mc.trd, cl, false) + step(mc.dif, css("--ink"), false);
+    L.vline(P, -1.96, css("--reject"), { width: 1.2, dash: [4, 3] }); L.vline(P, 1.96, css("--reject"), { width: 1.2, dash: [4, 3], label: "±1.96" });
+    if (off) L.label(P, `${off} t-statistics are off the chart`, P.w - P.m.r, P.m.t + 2, css("--muted"), "right");
+    const bar = (k, v, col) => `<div class="bar"><span>${k}</span><span class="track"><span class="fill" style="width:${(100 * v).toFixed(1)}%;background:${col}"></span><span class="mark" style="left:5%"></span></span><span class="num">${pct(v)}</span></div>`;
+    $("t-bars").innerHTML = bar("levels: y on x", mc.rLev, "var(--short)") + bar("with a time trend: y on x, t", mc.rTrd, "var(--long)") + bar("first differences: Δy on Δx", mc.rDif, "var(--ink)");
+    $("t-mcstats").innerHTML = stat("false positives, levels", pct(mc.rLev) + " (should be 5%)") + stat("false positives, with a trend", pct(mc.rTrd)) +
+      stat("false positives, differences", pct(mc.rDif)) + stat("average R², levels", f(mc.r2, 3)) + stat("average Durbin–Watson, levels", f(mc.dw, 3)) +
+      stat("average |t| on x, levels", f(mc.at, 2));
+  },
+  runMC() {
+    const p = this.P(), N = 500, lev = [], trd = [], dif = []; let rL = 0, rT = 0, rD = 0, r2 = 0, dw = 0, at = 0;
+    this.runs = (this.runs || 0) + 1;
+    for (let r = 0; r < N; r++) {
+      const S = this.stats(this.data(L.normals(this.seed + 8200 + 1000 * this.runs + r, p.n, 2), p, p.n), p);
+      const c1 = L.tcrit(S.lev.df, 0.05), c2 = L.tcrit(S.trd.df, 0.05), c3 = L.tcrit(S.dif.df, 0.05);
+      lev.push(S.lev.t[1]); trd.push(S.trd.t[1]); dif.push(S.dif.t[1]);
+      rL += Math.abs(S.lev.t[1]) > c1; rT += Math.abs(S.trd.t[1]) > c2; rD += Math.abs(S.dif.t[1]) > c3;
+      r2 += S.lev.r2; dw += S.dw; at += Math.abs(S.lev.t[1]);
+    }
+    this.mc = { p, lev, trd, dif, rLev: rL / N, rTrd: rT / N, rDif: rD / N, r2: r2 / N, dw: dw / N, at: at / N };
+  }
+};
+wire("ts", ts, ["t-m-trend", "t-m-rw", "t-m-wn", "t-by", "t-bx", "t-sig", "t-n"], "t");
+
+// =====================================================================
 // Least squares & R²
 // =====================================================================
 const ls = {
@@ -1094,7 +1358,7 @@ wire("anova", anova, ["a-b1", "a-sig", "a-n", "a-a", "a-xs"], "a");
 // Topic TOC, resizing, theme
 // =====================================================================
 // only tabs whose TOC entry, pane and module all exist, so a stale index.html cannot freeze the page
-const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "dum", "het"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
+const keys = ["ls", "ovb", "vif", "ci", "anova", "inf", "jf", "logs", "form", "dum", "het", "bin", "ts"].filter(k => $("toc-" + k) && $("pane-" + k) && modules[k]);
 const btns = keys.map(k => $("toc-" + k));
 keys.forEach((k, i) => {                       // pane heading from the TOC entry
   const b = btns[i], chap = b.closest(".chap"), h = document.createElement("h2");

@@ -29,6 +29,8 @@ Everything runs in your browser. Nothing to install, no data uploaded, works on 
 | Functional form | Quadratics, adjusted R² & prediction | Marginal effects and turning points, R² vs adjusted R², CIs for the mean vs a new observation |
 | Dummy variables | Dummies & the Chow test | Intercept and slope shifts, interactions, separate regressions vs one interacted model, the Chow test as a joint F-test, and what happens when group variances differ |
 | Assumptions | Heteroskedasticity & robust SEs | OLS stays unbiased but usual standard errors mislead; robust SEs; Breusch–Pagan and White tests |
+| Binary outcomes | Linear probability & logit | A 0/1 outcome: the LPM and its out-of-range predictions, why it is heteroskedastic by construction, logit coefficients, odds ratios and average marginal effects |
+| Time series | Trends & spurious regression | tsset and time plots, testing for a trend, spurious regression between trending or random-walk series, detrending, first differences, serial correlation and Newey–West |
 
 ## A few things to keep in mind
 
